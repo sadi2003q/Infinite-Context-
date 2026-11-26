@@ -1,0 +1,44 @@
+# ------------------------------------------------------------------
+# Conda environment for the Memory Harness project
+# (Recursive Language Model harness with multilevel weighted-graph memory)
+#
+# Create the environment (first time):
+#     conda env create -f environment.yml
+#
+# Update it later, after a new library is added to this file:
+#     conda env update -f environment.yml --prune
+#
+# Turn it on before running any script:
+#     conda activate memory-harness
+# ------------------------------------------------------------------
+
+name: memory-harness
+
+# Where conda downloads packages from.
+# conda-forge is a large, community-run package source that works
+# the same way on Mac (Apple Silicon and Intel) and Ubuntu.
+channels:
+  - conda-forge
+
+dependencies:
+  # Python itself. Version 3.11 is stable on Mac, Ubuntu and Kaggle.
+  - python=3.11
+
+  # pip lets us install the libraries that are only published on PyPI
+  # (the main Python package website).
+  - pip
+
+  # Libraries installed with pip.
+  - pip:
+      # ---------------- Phase 1, Stage 1 ----------------
+      # Official Groq library: sends messages to the Groq models
+      # (main model and helper model) and lists the available models.
+      - groq>=0.9.0
+
+      # Reads the .env file (GROQ_API_KEYS=key1,key2,...) into
+      # environment variables, so keys are never written in code.
+      - python-dotenv>=1.0.0
+
+      # ---------------- Later phases ----------------
+      # New libraries are added here when a stage needs them
+      # (for example rank_bm25, networkx, sentence-transformers).
