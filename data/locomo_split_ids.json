@@ -1,0 +1,21 @@
+{
+  "benchmark": "locomo",
+  "seed": 42,
+  "settings": {
+    "dev_conversations": 3
+  },
+  "dev": [
+    "conv-48",
+    "conv-42",
+    "conv-41"
+  ],
+  "test": [
+    "conv-49",
+    "conv-44",
+    "conv-47",
+    "conv-50",
+    "conv-43",
+    "conv-26",
+    "conv-30"
+  ]
+}
