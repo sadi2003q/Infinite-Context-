@@ -43,7 +43,7 @@ ADVERSARIAL_CATEGORY_NUMBER = 5
 
 def read_raw_file(raw_file_path):
     """Read the raw LoCoMo JSON file (a list of 10 conversations)."""
-    print(f"Reading {raw_file_path.name} ...")
+    print(f"Reading {config.show_path(raw_file_path)} ...")
     with open(raw_file_path, "r", encoding="utf-8") as raw_file:
         raw_samples = json.load(raw_file)
     return raw_samples

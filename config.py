@@ -140,6 +140,27 @@ RANDOM_SEED = 42
 
 
 # ------------------------------------------------------------------
+# Showing paths in the terminal
+# ------------------------------------------------------------------
+def show_path(path):
+    """Return a path as short text, relative to the project folder.
+
+    Example: /home/you/Coding/Infinite-Context-/data/raw_locomo10.json
+             becomes data/raw_locomo10.json
+    Every script uses this when it prints a path, so the output stays short
+    and looks the same on the Mac, the Ubuntu server and Kaggle.
+    """
+    full_path = Path(path).resolve()
+
+    # A path outside the project folder cannot be made relative; show it in full.
+    if not full_path.is_relative_to(PROJECT_ROOT_FOLDER):
+        return str(full_path)
+
+    relative_path = full_path.relative_to(PROJECT_ROOT_FOLDER)
+    return relative_path.as_posix()
+
+
+# ------------------------------------------------------------------
 # Print all settings
 # ------------------------------------------------------------------
 def print_all_settings():
@@ -156,6 +177,11 @@ def print_all_settings():
             continue
 
         setting_value = all_names_in_this_file[setting_name]
+
+        # Show paths relative to the project folder, for example data/raw_locomo10.json.
+        if isinstance(setting_value, Path):
+            setting_value = show_path(setting_value)
+
         print(f"{setting_name} = {setting_value}")
 
     print("-" * 50)

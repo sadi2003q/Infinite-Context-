@@ -103,7 +103,7 @@ def main():
     arguments = parse_arguments()
 
     print("=" * 60)
-    print(f"Download benchmarks | {', '.join(arguments.benchmarks)} | folder: {config.DATA_FOLDER}")
+    print(f"Download benchmarks | {', '.join(arguments.benchmarks)} | folder: {config.show_path(config.DATA_FOLDER)}/")
     print("=" * 60)
 
     config.DATA_FOLDER.mkdir(parents=True, exist_ok=True)

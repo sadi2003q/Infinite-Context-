@@ -150,7 +150,7 @@ def get_or_make_split(benchmark_name, conversations, arguments):
 
     # Reuse the saved split, so it stays the same on every machine and every run.
     if split_ids_path.exists() and not arguments.remake_split:
-        print(f"  Using the saved split: {split_ids_path.name}")
+        print(f"  Using the saved split: {config.show_path(split_ids_path)}")
         with open(split_ids_path, "r", encoding="utf-8") as split_file:
             saved_split = json.load(split_file)
         return saved_split["dev"], saved_split["test"]
@@ -178,7 +178,7 @@ def get_or_make_split(benchmark_name, conversations, arguments):
     with open(split_ids_path, "w", encoding="utf-8") as split_file:
         json.dump(split_to_save, split_file, indent=2)
 
-    print(f"  Made a new split and saved it: {split_ids_path.name}")
+    print(f"  Made a new split and saved it: {config.show_path(split_ids_path)}")
     return dev_ids, test_ids
 
 
@@ -289,7 +289,7 @@ def check_random_samples(benchmark_name, number_of_samples, random_seed):
         return False
 
     print()
-    print(f"  Checking {sample_count} random dev conversations (loaded back from {dev_file_path.name}):")
+    print(f"  Checking {sample_count} random dev conversations (loaded back from {config.show_path(dev_file_path)}):")
     all_good = True
     for conversation in samples:
         problems = find_problems_in_conversation(conversation)
@@ -343,7 +343,7 @@ def process_one_benchmark(benchmark_name, arguments):
     # Step 1: make sure the raw file is here.
     raw_file_path = RAW_FILES[benchmark_name]
     if not raw_file_path.exists():
-        print(f"  Raw file not found: {raw_file_path}")
+        print(f"  Raw file not found: {config.show_path(raw_file_path)}")
         print(f"  Run first:  python -m data.download_benchmarks --benchmarks {benchmark_name}")
         return False
 

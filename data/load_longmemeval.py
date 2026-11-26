@@ -28,7 +28,7 @@ BENCHMARK_NAME = "longmemeval_s"
 
 def read_raw_file(raw_file_path):
     """Read the raw LongMemEval-S JSON file (a list of examples)."""
-    print(f"Reading {raw_file_path.name} (about 264 MB, this takes a few seconds) ...")
+    print(f"Reading {config.show_path(raw_file_path)} (about 264 MB, this takes a few seconds) ...")
     with open(raw_file_path, "r", encoding="utf-8") as raw_file:
         raw_examples = json.load(raw_file)
     return raw_examples

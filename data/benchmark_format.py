@@ -153,7 +153,7 @@ def load_split(benchmark_name, split_name):
     # Give a clear message if the split was not made yet.
     if not file_path.exists():
         raise FileNotFoundError(
-            f"{file_path} does not exist yet. "
+            f"{config.show_path(file_path)} does not exist yet. "
             f"Run:  python -m data.make_splits --benchmarks {benchmark_name}"
         )
 
