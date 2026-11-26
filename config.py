@@ -1,0 +1,131 @@
+"""
+Default settings for the Memory Harness project, all in one place.
+
+Every experiment script reads its default values from this file.
+Terminal arguments (argparse) override these defaults, for example:
+
+    python -m experiments.phase1_baseline --split dev --runs 3
+
+To print all current settings, run:
+
+    python config.py
+
+New settings are added here as later stages need them.
+"""
+
+from pathlib import Path
+
+
+# ------------------------------------------------------------------
+# Folder paths
+# ------------------------------------------------------------------
+# All paths are built from the folder that holds this file.
+# This way the same code works on the Mac, the Ubuntu server and Kaggle,
+# no matter where the project folder is placed.
+
+PROJECT_ROOT_FOLDER = Path(__file__).resolve().parent
+
+# Benchmark files and the development/test splits.
+DATA_FOLDER = PROJECT_ROOT_FOLDER / "data"
+
+# Memory levels: profile card, notes, graph and raw history.
+MEMORY_FOLDER = PROJECT_ROOT_FOLDER / "memory"
+
+# Saved scores, step-by-step logs and tables.
+RESULTS_FOLDER = PROJECT_ROOT_FOLDER / "results"
+
+# The file that holds the Groq API keys (never committed to GitHub).
+ENV_FILE_PATH = PROJECT_ROOT_FOLDER / ".env"
+
+
+# ------------------------------------------------------------------
+# Groq API keys
+# ------------------------------------------------------------------
+# Name of the variable inside the .env file that holds all keys.
+# Inside .env it looks like this:  GROQ_API_KEYS=key1,key2,key3
+GROQ_API_KEYS_VARIABLE_NAME = "GROQ_API_KEYS"
+
+
+# ------------------------------------------------------------------
+# Models
+# ------------------------------------------------------------------
+# Main model: writes the code that searches the conversation.
+# Stage 1's model-list script checks that this name exists on Groq.
+# If it does not, we change it here to the closest available model.
+MAIN_MODEL_NAME = "qwen/qwen3.6-27b"
+
+# Helper model: reads small chunks of text sent by the main model.
+HELPER_MODEL_NAME = "openai/gpt-oss-20b"
+
+# Temperature controls randomness in the model's answers.
+# 0.0 = least random, so repeated runs are as similar as possible.
+MAIN_MODEL_TEMPERATURE = 0.0
+HELPER_MODEL_TEMPERATURE = 0.0
+
+# The largest number of tokens the model may write in one answer.
+# (A token is a small piece of text, about three quarters of a word.)
+MAIN_MODEL_MAX_OUTPUT_TOKENS = 4096
+HELPER_MODEL_MAX_OUTPUT_TOKENS = 2048
+
+
+# ------------------------------------------------------------------
+# Groq limits and retries (used by harness/groq_client.py)
+# ------------------------------------------------------------------
+# How long to wait for one answer from Groq before giving up on it.
+REQUEST_TIMEOUT_SECONDS = 120
+
+# Per-minute limit: Groq usually says how long to wait.
+# If the error message does not say, we wait this many seconds.
+DEFAULT_PER_MINUTE_WAIT_SECONDS = 20
+
+# A small extra wait added on top of Groq's suggested wait, to be safe.
+EXTRA_WAIT_SECONDS = 1
+
+# How many times we wait and retry the SAME key on a per-minute limit
+# before we treat that key as used up and switch to the next key.
+MAX_PER_MINUTE_RETRIES_PER_KEY = 5
+
+# How many times we retry after a short network or server error
+# (not a limit error) before stopping the run.
+MAX_NETWORK_ERROR_RETRIES = 3
+
+
+# ------------------------------------------------------------------
+# Experiment defaults
+# ------------------------------------------------------------------
+# Which benchmark part to use: "dev" (development) or "test".
+# The test split is not touched until Phase 7.
+DEFAULT_SPLIT = "dev"
+
+# How many times each setting is run (to measure run-to-run variation).
+DEFAULT_NUMBER_OF_RUNS = 3
+
+# Fixed random seed, so the development/test split is the same every time.
+RANDOM_SEED = 42
+
+
+# ------------------------------------------------------------------
+# Print all settings
+# ------------------------------------------------------------------
+def print_all_settings():
+    """Print every setting in this file, one per line."""
+    print("Current default settings (from config.py):")
+    print("-" * 50)
+
+    # Go through every name defined in this file.
+    all_names_in_this_file = globals()
+    for setting_name in all_names_in_this_file:
+
+        # Settings are written in CAPITAL letters; skip everything else.
+        if not setting_name.isupper():
+            continue
+
+        setting_value = all_names_in_this_file[setting_name]
+        print(f"{setting_name} = {setting_value}")
+
+    print("-" * 50)
+
+
+# This part runs only when you type:  python config.py
+if __name__ == "__main__":
+    print_all_settings()
