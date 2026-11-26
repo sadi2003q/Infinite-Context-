@@ -81,10 +81,23 @@ The code reads the keys from this file. It never prints the keys, only the key n
 Install the two libraries in a notebook cell or terminal:
 
 ```bash
-pip install groq python-dotenv
+pip install groq python-dotenv tqdm requests
 ```
 
 Then add the `.env` file the same way.
+
+### 4. Download the benchmarks and make the splits
+
+```bash
+python -m data.download_benchmarks
+python -m data.make_splits
+```
+
+The first command downloads LongMemEval-S and LoCoMo into `data/`.
+The second turns them into one common format and splits each into a development part
+(used for every keep/remove decision) and a test part (used only once, at the end).
+The large files are not committed; the small `data/*_split_ids.json` files are, so every
+machine uses the same split.
 
 ## How to run
 

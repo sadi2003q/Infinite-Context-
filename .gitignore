@@ -1,1 +1,12 @@
+# Groq API keys: never committed.
 .env
+
+# Python cache files.
+__pycache__/
+*.pyc
+
+# Downloaded benchmark files and converted splits (large; remade by the data scripts).
+# The small data/*_split_ids.json files ARE committed, so every machine uses the same split.
+data/raw_*.json
+data/*.jsonl
+data/*.part

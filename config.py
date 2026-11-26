@@ -91,6 +91,41 @@ MAX_NETWORK_ERROR_RETRIES = 3
 
 
 # ------------------------------------------------------------------
+# Benchmarks (used by the scripts in data/)
+# ------------------------------------------------------------------
+# The benchmarks used in Phase 1. BEAM and the preference sets are added later.
+BENCHMARK_NAMES = ["longmemeval_s", "locomo"]
+
+# LongMemEval-S, cleaned version (September 2025) from the authors.
+LONGMEMEVAL_S_DOWNLOAD_URL = (
+    "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned"
+    "/resolve/main/longmemeval_s_cleaned.json"
+)
+LONGMEMEVAL_S_RAW_FILE = DATA_FOLDER / "raw_longmemeval_s_cleaned.json"
+
+# LoCoMo, from the authors' GitHub repository.
+LOCOMO_DOWNLOAD_URL = "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json"
+LOCOMO_RAW_FILE = DATA_FOLDER / "raw_locomo10.json"
+
+# How long to wait for the download server to answer.
+DOWNLOAD_TIMEOUT_SECONDS = 60
+
+# Share of LongMemEval-S questions that go to the development split.
+# 0.3 of 500 = about 150 questions. We may lower this once we know
+# how many questions 3 full runs can afford per day with the Groq keys.
+LONGMEMEVAL_DEV_SHARE = 0.3
+
+# How many of the 10 LoCoMo conversations go to the development split.
+LOCOMO_DEV_CONVERSATION_COUNT = 3
+
+# LoCoMo category 5 (adversarial) has no real answer; most papers leave it out.
+LOCOMO_SKIP_ADVERSARIAL = True
+
+# How many random conversations make_splits.py checks after saving.
+NUMBER_OF_SAMPLES_TO_CHECK = 3
+
+
+# ------------------------------------------------------------------
 # Experiment defaults
 # ------------------------------------------------------------------
 # Which benchmark part to use: "dev" (development) or "test".

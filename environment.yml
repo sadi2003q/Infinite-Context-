@@ -39,6 +39,13 @@ dependencies:
       # environment variables, so keys are never written in code.
       - python-dotenv>=1.0.0
 
+      # Progress bars in the terminal for long loops.
+      - tqdm>=4.66
+
+      # ---------------- Phase 1, Stage 4 ----------------
+      # Downloads the benchmark files (with a progress bar).
+      - requests>=2.31
+
       # ---------------- Later phases ----------------
       # New libraries are added here when a stage needs them
       # (for example rank_bm25, networkx, sentence-transformers).
