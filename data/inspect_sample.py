@@ -42,7 +42,17 @@ from data.load_longmemeval import read_raw_file as read_longmemeval_raw_file
 # Hand-written samples (same structure as the real benchmark files)
 # ------------------------------------------------------------------
 def make_hand_written_longmemeval_sample():
-    """A tiny LongMemEval-S example: 2 sessions, 4 messages, 1 question."""
+    """Build a tiny made-up LongMemEval-S example in the real raw structure.
+
+    It has 2 sessions, 4 messages and 1 question. One message is marked
+    "has_answer", so you can see how evidence is found.
+
+    Args:
+        None.
+
+    Returns:
+        dict: One raw example with the same keys as the real benchmark file.
+    """
     sample = {
         "question_id": "sample_q1",
         "question_type": "single-session-user",
@@ -67,12 +77,18 @@ def make_hand_written_longmemeval_sample():
 
 
 def make_hand_written_locomo_sample():
-    """A tiny LoCoMo sample: 2 sessions, 5 turns, 3 questions.
+    """Build a tiny made-up LoCoMo sample in the real raw structure.
 
-    It shows three special cases on purpose:
-    - a turn with a shared image (blip_caption)
-    - an evidence entry that holds two ids at once ("D1:2; D2:1")
-    - an adversarial question (category 5), which is skipped by default
+    It has 2 sessions, 5 turns and 3 questions, and shows three special cases on
+    purpose: a turn with a shared image (blip_caption), an evidence entry holding
+    two turn names ("D1:2; D2:1"), and an adversarial question (category 5),
+    which is skipped by default.
+
+    Args:
+        None.
+
+    Returns:
+        dict: One raw sample with the same keys as the real benchmark file.
     """
     sample = {
         "sample_id": "sample-conv",
@@ -125,9 +141,19 @@ def make_hand_written_locomo_sample():
 # Cutting a real sample down (structure stays the same)
 # ------------------------------------------------------------------
 def cut_down_longmemeval_example(raw_example, max_messages_per_session):
-    """Keep the answer sessions plus one other session, each cut to a few messages.
+    """Make a real LongMemEval-S example small enough to read on screen.
 
-    Messages marked "has_answer" are always kept, so the evidence is never lost.
+    It keeps every answer session plus the first other session, and cuts each
+    kept session to its first few messages. Messages marked "has_answer" are
+    always kept, so the evidence is never lost. The raw structure is not changed.
+
+    Args:
+        raw_example (dict): One raw LongMemEval-S example.
+        max_messages_per_session (int): How many messages to keep from the start
+            of each session. Must be 0 or more.
+
+    Returns:
+        dict: A smaller copy of the example. The original is not changed.
     """
     answer_session_ids = set(raw_example.get("answer_session_ids", []))
     all_session_ids = raw_example["haystack_session_ids"]
@@ -166,10 +192,23 @@ def cut_down_longmemeval_example(raw_example, max_messages_per_session):
 
 
 def cut_down_locomo_sample(raw_sample, max_sessions, max_turns_per_session, max_questions):
-    """Keep the first few sessions and turns, and only questions whose evidence is kept.
+    """Make a real LoCoMo sample small enough to read on screen.
 
-    One adversarial question (category 5) is also kept, if there is one,
-    so you can see that it gets skipped.
+    It keeps the first few sessions and turns, and only the questions whose
+    evidence is fully inside the kept turns. One adversarial question is also
+    kept, if there is one, so you can see it being skipped. The raw structure is
+    not changed.
+
+    Args:
+        raw_sample (dict): One raw LoCoMo sample.
+        max_sessions (int): How many sessions to keep, from the first one. Must be
+            1 or more.
+        max_turns_per_session (int): How many turns to keep from the start of each
+            session. Must be 1 or more.
+        max_questions (int): Most normal (not adversarial) questions to keep.
+
+    Returns:
+        dict: A smaller sample with the keys sample_id, conversation and qa.
     """
     raw_conversation = raw_sample["conversation"]
 
@@ -235,7 +274,19 @@ def cut_down_locomo_sample(raw_sample, max_sessions, max_turns_per_session, max_
 # Printing
 # ------------------------------------------------------------------
 def shorten(text, maximum_length):
-    """Cut long text and add '...' so it fits on one line."""
+    """Cut long text so it fits on one line, adding "..." at the end.
+
+    Line breaks are replaced by spaces. Non-text values are turned into text first.
+
+    Args:
+        text (str or any): The value to show.
+        maximum_length (int): The largest number of characters to keep. Must be
+            0 or more.
+
+    Returns:
+        str: The text unchanged if it is short enough, otherwise its first
+            maximum_length characters followed by "...".
+    """
     text = str(text).replace("\n", " ")
     if len(text) <= maximum_length:
         return text
@@ -243,10 +294,19 @@ def shorten(text, maximum_length):
 
 
 def make_display_copy(value, maximum_text_length):
-    """Return a copy of a sample where every long text is shortened (only for printing).
+    """Make a copy of a sample where every long text is shortened, only for printing.
 
-    The sample is made of dictionaries and lists inside each other, so this
-    function calls itself for every item inside them.
+    A sample is made of dictionaries and lists inside each other, so this
+    function calls itself for every item inside them. Numbers, True/False and
+    None are kept as they are.
+
+    Args:
+        value (dict, list, str or any): The sample, or one part of it.
+        maximum_text_length (int): The largest length of each text in the copy.
+
+    Returns:
+        dict, list, str or any: A copy with the same shape. The original is not
+            changed.
     """
     if isinstance(value, dict):
         display_dictionary = {}
@@ -267,7 +327,14 @@ def make_display_copy(value, maximum_text_length):
 
 
 def print_section_title(title):
-    """Print a clear section title."""
+    """Print a section title between two lines of "=".
+
+    Args:
+        title (str): The title text.
+
+    Returns:
+        None.
+    """
     print()
     print("=" * 70)
     print(title)
@@ -275,7 +342,15 @@ def print_section_title(title):
 
 
 def print_as_json(sample, maximum_text_length):
-    """Print a sample as indented JSON, with long texts shortened."""
+    """Print a sample as indented JSON, with long texts shortened.
+
+    Args:
+        sample (dict): The sample to print.
+        maximum_text_length (int): The largest length of each text on screen.
+
+    Returns:
+        None.
+    """
     display_copy = make_display_copy(sample, maximum_text_length)
     print(json.dumps(display_copy, indent=2, ensure_ascii=False))
 
@@ -284,7 +359,20 @@ def print_as_json(sample, maximum_text_length):
 # "What changed" tables
 # ------------------------------------------------------------------
 def print_longmemeval_changes(raw_example, conversation, maximum_text_length):
-    """Show where every LongMemEval message went, and how the question was converted."""
+    """Show where every LongMemEval-S message went, and how the question was converted.
+
+    It prints one table row per turn (original session and message position, new
+    turn number, speaker, whether the text changed) and then the question's type,
+    abstention flag and evidence.
+
+    Args:
+        raw_example (dict): The original raw example.
+        conversation (dict): The same example after conversion.
+        maximum_text_length (int): The largest length of each text on screen.
+
+    Returns:
+        None.
+    """
     print()
     print("Turns: original place  ->  new turn number")
     print(f"  {'Original place':<28} {'New turn':>8}  {'Speaker':<10} {'Text changed?':<14} Text")
@@ -318,7 +406,20 @@ def print_longmemeval_changes(raw_example, conversation, maximum_text_length):
 
 
 def print_locomo_changes(raw_sample, conversation, maximum_text_length):
-    """Show where every LoCoMo turn went, and how every question was converted."""
+    """Show where every LoCoMo turn went, and how every question was converted.
+
+    It prints one table row per turn (original dia_id, new turn number, speaker,
+    whether and why the text changed), then each question's type, answer and
+    evidence, or "SKIPPED" for adversarial questions.
+
+    Args:
+        raw_sample (dict): The original raw sample.
+        conversation (dict): The same sample after conversion.
+        maximum_text_length (int): The largest length of each text on screen.
+
+    Returns:
+        None.
+    """
     _, dia_id_to_turn_number, _ = build_locomo_turns(raw_sample["conversation"])
 
     # Reverse the dictionary: turn number -> dia_id.
@@ -381,7 +482,23 @@ def print_locomo_changes(raw_sample, conversation, maximum_text_length):
 # Main steps
 # ------------------------------------------------------------------
 def parse_arguments():
-    """Read the terminal arguments."""
+    """Read the terminal arguments of this script.
+
+    Args:
+        None. The arguments come from the terminal command.
+
+    Returns:
+        argparse.Namespace: The chosen settings.
+            - benchmark (str): "longmemeval_s" or "locomo". Default: "locomo".
+            - real (bool): use a real example instead of the hand-written one.
+              Default: False.
+            - index (int): which real example, counting from 0. Must be smaller
+              than the number of examples (500 or 10). Default: 0.
+            - max_turns_per_session (int): turns kept per session with --real.
+              Default: 4.
+            - max_text_length (int): length of each text on screen. Default: 90.
+            - save (bool): also save both versions in results/. Default: False.
+    """
     parser = argparse.ArgumentParser(
         description="Show one sample before and after conversion to the common format."
     )
@@ -423,7 +540,18 @@ def parse_arguments():
 
 
 def get_original_sample(arguments):
-    """Return the original sample: hand-written, or a cut-down real one."""
+    """Return the original sample: the hand-written one, or a cut-down real one.
+
+    Args:
+        arguments (argparse.Namespace): The terminal settings (see parse_arguments).
+
+    Returns:
+        dict: One sample in the raw benchmark structure.
+
+    Raises:
+        FileNotFoundError: With --real, if the raw file was not downloaded yet.
+        IndexError: With --real, if --index is larger than the number of examples.
+    """
     if arguments.benchmark == "longmemeval_s":
         if not arguments.real:
             return make_hand_written_longmemeval_sample()
@@ -442,7 +570,15 @@ def get_original_sample(arguments):
 
 
 def convert_sample(benchmark_name, original_sample):
-    """Pass the sample through the same conversion code that make_splits.py uses."""
+    """Pass a sample through the same conversion code that make_splits.py uses.
+
+    Args:
+        benchmark_name (str): "longmemeval_s" or "locomo".
+        original_sample (dict): One sample in the raw benchmark structure.
+
+    Returns:
+        dict: The same sample as one conversation in the common format.
+    """
     if benchmark_name == "longmemeval_s":
         return convert_longmemeval_example(original_sample)
 
@@ -451,7 +587,19 @@ def convert_sample(benchmark_name, original_sample):
 
 
 def save_sample_files(benchmark_name, original_sample, converted_conversation):
-    """Save both versions in results/, so they can be read in full in an editor."""
+    """Save the original and the converted sample as JSON files in results/.
+
+    The files are named sample_<benchmark>_original.json and
+    sample_<benchmark>_converted.json. Existing files are replaced.
+
+    Args:
+        benchmark_name (str): "longmemeval_s" or "locomo".
+        original_sample (dict): The raw sample.
+        converted_conversation (dict): The converted sample.
+
+    Returns:
+        None. The two saved paths are printed.
+    """
     config.RESULTS_FOLDER.mkdir(parents=True, exist_ok=True)
 
     original_path = config.RESULTS_FOLDER / f"sample_{benchmark_name}_original.json"
@@ -469,7 +617,14 @@ def save_sample_files(benchmark_name, original_sample, converted_conversation):
 
 
 def main():
-    """Build one sample, convert it, and print both versions plus what changed."""
+    """Build one sample, convert it, and print both versions plus what changed.
+
+    Args:
+        None. Settings come from the terminal (see parse_arguments).
+
+    Returns:
+        None. Everything is printed to the terminal.
+    """
     arguments = parse_arguments()
 
     if arguments.real:

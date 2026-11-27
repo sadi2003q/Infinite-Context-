@@ -27,7 +27,22 @@ BENCHMARK_NAME = "longmemeval_s"
 
 
 def read_raw_file(raw_file_path):
-    """Read the raw LongMemEval-S JSON file (a list of examples)."""
+    """Read the raw LongMemEval-S JSON file.
+
+    The file is about 264 MB, so this takes a few seconds and uses some memory.
+
+    Args:
+        raw_file_path (pathlib.Path): Path of the downloaded file
+            (by default data/raw_longmemeval_s_cleaned.json).
+
+    Returns:
+        list of dict: The raw examples, exactly as the benchmark stores them
+            (500 examples, one question each).
+
+    Raises:
+        FileNotFoundError: If the file was not downloaded yet.
+        json.JSONDecodeError: If the file is broken (for example, a cut-off download).
+    """
     print(f"Reading {config.show_path(raw_file_path)} (about 264 MB, this takes a few seconds) ...")
     with open(raw_file_path, "r", encoding="utf-8") as raw_file:
         raw_examples = json.load(raw_file)
@@ -37,9 +52,18 @@ def read_raw_file(raw_file_path):
 def build_turns(raw_example):
     """Turn every message of every session into a numbered turn.
 
-    Returns two things:
-    - the list of turns
-    - the turn numbers of messages marked "has_answer"
+    Turn numbers count across the whole conversation (0, 1, 2, ...), not per session.
+
+    Args:
+        raw_example (dict): One raw LongMemEval-S example. It must have the keys
+            haystack_sessions, haystack_session_ids and haystack_dates, and the
+            three lists must have the same length.
+
+    Returns:
+        tuple: Two lists.
+            - all_turns (list of dict): every turn in the common format, in order.
+            - marked_turn_numbers (list of int): turn numbers of the messages the
+              benchmark marks with "has_answer": true. Empty if none are marked.
     """
     all_turns = []
     marked_turn_numbers = []
@@ -79,7 +103,16 @@ def build_turns(raw_example):
 def find_answer_session_turns(all_turns, answer_session_ids):
     """Return the turn numbers of every turn inside the answer sessions.
 
-    Used only when no single message is marked "has_answer".
+    Used only when no single message is marked "has_answer", so the whole answer
+    session counts as evidence.
+
+    Args:
+        all_turns (list of dict): Every turn of the conversation, from build_turns.
+        answer_session_ids (list of str): Names of the sessions that hold the answer.
+            Can be empty.
+
+    Returns:
+        list of int: Turn numbers in order. Empty if no turn belongs to those sessions.
     """
     answer_session_id_set = set(answer_session_ids)
     turn_numbers = []
@@ -90,7 +123,23 @@ def find_answer_session_turns(all_turns, answer_session_ids):
 
 
 def convert_one_example(raw_example):
-    """Convert one raw LongMemEval-S example into one conversation."""
+    """Convert one raw LongMemEval-S example into one conversation in the common format.
+
+    The evidence turns are found in this order:
+        1. the messages marked "has_answer" (evidence_source = "marked_turns")
+        2. otherwise, every turn of the answer sessions ("whole_answer_sessions")
+        3. otherwise, no evidence ("none")
+    A question id ending in "_abs" is marked as an abstention question.
+
+    Args:
+        raw_example (dict): One raw example with the keys question_id,
+            question_type, question, answer, question_date, haystack_session_ids,
+            haystack_dates, haystack_sessions and (optional) answer_session_ids.
+
+    Returns:
+        dict: One conversation with all turns and exactly one question.
+            Its conversation_id is the question id.
+    """
     all_turns, marked_turn_numbers = build_turns(raw_example)
 
     # Decide which turns count as evidence.
@@ -131,7 +180,21 @@ def convert_one_example(raw_example):
 
 
 def load_longmemeval_s(raw_file_path=config.LONGMEMEVAL_S_RAW_FILE):
-    """Read the raw file and return all conversations in the common format."""
+    """Read the raw LongMemEval-S file and return all conversations in the common format.
+
+    Shows a progress bar while converting, then prints how the evidence turns
+    were found (how many questions per evidence source).
+
+    Args:
+        raw_file_path (pathlib.Path): Path of the downloaded file. Default:
+            config.LONGMEMEVAL_S_RAW_FILE.
+
+    Returns:
+        list of dict: 500 conversations, one question each, in the file's order.
+
+    Raises:
+        FileNotFoundError: If the file was not downloaded yet.
+    """
     raw_examples = read_raw_file(raw_file_path)
 
     conversations = []

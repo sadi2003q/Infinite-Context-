@@ -34,7 +34,17 @@ DOWNLOADS = {
 
 
 def parse_arguments():
-    """Read the terminal arguments."""
+    """Read the terminal arguments of this script.
+
+    Args:
+        None. The arguments come from the terminal command.
+
+    Returns:
+        argparse.Namespace: The chosen settings.
+            - benchmarks (list of str): which benchmarks to download. Allowed:
+              "longmemeval_s", "locomo". Default: both.
+            - force (bool): download again even if the file exists. Default: False.
+    """
     parser = argparse.ArgumentParser(description="Download the raw benchmark files into data/.")
     parser.add_argument(
         "--benchmarks",
@@ -52,16 +62,38 @@ def parse_arguments():
 
 
 def format_size(number_of_bytes):
-    """Turn a number of bytes into readable text, for example '264.1 MB'."""
+    """Turn a number of bytes into readable text in megabytes.
+
+    Args:
+        number_of_bytes (int): A file size in bytes. Must be 0 or more.
+
+    Returns:
+        str: The size with one decimal and the unit, for example "264.1 MB".
+    """
     size_in_megabytes = number_of_bytes / (1024 * 1024)
     return f"{size_in_megabytes:.1f} MB"
 
 
 def download_file(url, save_path, label):
-    """Download one file with a progress bar.
+    """Download one file from the internet, with a progress bar.
 
-    The file is first saved as '<name>.part' and renamed only when the download
-    finishes. So a stopped download never looks like a finished file.
+    The file is first saved as "<name>.part" and renamed only when the download
+    finishes, so a stopped download never looks like a finished file.
+
+    Args:
+        url (str): The web address of the file.
+        save_path (pathlib.Path): Where to save the finished file. Its folder must
+            exist. An existing file with this name is replaced.
+        label (str): A short name shown on the progress bar (for example "locomo").
+
+    Returns:
+        None. The file is written to disk.
+
+    Raises:
+        requests.HTTPError: If the server answers with an error (for example 404).
+        requests.ConnectionError: If there is no internet connection.
+        requests.Timeout: If the server does not answer within
+            config.DOWNLOAD_TIMEOUT_SECONDS.
     """
     temporary_path = save_path.with_name(save_path.name + ".part")
 
@@ -91,14 +123,35 @@ def download_file(url, save_path, label):
 
 
 def check_file_is_valid_json(save_path):
-    """Open the downloaded file and count its entries, to be sure it is complete."""
+    """Open a downloaded file and count its entries, to make sure it is complete.
+
+    Args:
+        save_path (pathlib.Path): Path of a downloaded JSON file.
+
+    Returns:
+        int: The number of entries at the top level of the file (for example 500
+            for LongMemEval-S, 10 for LoCoMo).
+
+    Raises:
+        json.JSONDecodeError: If the file is broken or cut off.
+    """
     with open(save_path, "r", encoding="utf-8") as saved_file:
         content = json.load(saved_file)
     return len(content)
 
 
 def main():
-    """Download every chosen benchmark, then print a short summary."""
+    """Download every chosen benchmark, then print a short summary table.
+
+    Files that already exist are skipped unless --force is given. Every file is
+    checked after download (see check_file_is_valid_json).
+
+    Args:
+        None. Settings come from the terminal (see parse_arguments).
+
+    Returns:
+        None. Results are printed to the terminal.
+    """
     arguments = parse_arguments()
 
     print("=" * 60)

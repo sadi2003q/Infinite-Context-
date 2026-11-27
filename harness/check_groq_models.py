@@ -67,7 +67,19 @@ READING_TEST_CASES = [
 # Terminal arguments
 # ------------------------------------------------------------------
 def parse_arguments():
-    """Read the terminal arguments."""
+    """Read the terminal arguments of this script.
+
+    Args:
+        None. The arguments come from the terminal command.
+
+    Returns:
+        argparse.Namespace: The chosen settings.
+            - main_model (str): main model to check. Default: config.MAIN_MODEL_NAME.
+            - helper_model (str): helper model to check. Default:
+              config.HELPER_MODEL_NAME.
+            - skip_model_calls (bool): skip the two real test messages.
+              Default: False.
+    """
     parser = argparse.ArgumentParser(description="Check the Groq connection, the model names and key switching.")
     parser.add_argument(
         "--main-model",
@@ -91,14 +103,33 @@ def parse_arguments():
 # Small printing helpers
 # ------------------------------------------------------------------
 def print_step_title(step_number, total_steps, title):
-    """Print a clear title for each step."""
+    """Print a title for one step, like "[2/4] List Groq models", with a line under it.
+
+    Args:
+        step_number (int): This step's number, counting from 1.
+        total_steps (int): How many steps there are.
+        title (str): What the step does.
+
+    Returns:
+        None.
+    """
     print()
     print(f"[{step_number}/{total_steps}] {title}")
     print("-" * 70)
 
 
 def shorten(text, maximum_length):
-    """Cut long text and add '...' so it fits on one line."""
+    """Cut long text so it fits on one line, adding "..." at the end.
+
+    Line breaks are replaced by spaces and spaces at both ends are trimmed.
+
+    Args:
+        text (str or any): The value to show. Non-text values are turned into text.
+        maximum_length (int): The largest number of characters to keep.
+
+    Returns:
+        str: The text unchanged if short enough, otherwise cut with "...".
+    """
     text = str(text).replace("\n", " ").strip()
     if len(text) <= maximum_length:
         return text
@@ -106,7 +137,14 @@ def shorten(text, maximum_length):
 
 
 def pass_or_fail(is_ok):
-    """Turn True / False into 'PASS' / 'FAIL'."""
+    """Turn True or False into the word "PASS" or "FAIL".
+
+    Args:
+        is_ok (bool): The result of a check.
+
+    Returns:
+        str: "PASS" if is_ok is True, otherwise "FAIL".
+    """
     if is_ok:
         return "PASS"
     return "FAIL"
@@ -116,7 +154,19 @@ def pass_or_fail(is_ok):
 # Step 2: model list
 # ------------------------------------------------------------------
 def find_similar_models(all_model_names, wanted_model_name):
-    """Suggest models with a similar name (same family, for example 'qwen')."""
+    """Suggest models whose names are close to a wanted model name.
+
+    The family is the part of the name before "/" (for example "qwen" in
+    "qwen/qwen3.8-27b"). Every model whose name contains it is suggested.
+
+    Args:
+        all_model_names (list of str): Every model name Groq offers.
+        wanted_model_name (str): The model name that was not found.
+
+    Returns:
+        list of str: Similar model names, in the same order as all_model_names.
+            Empty if none are similar.
+    """
     # The family is the first part of the name: 'qwen/qwen3.6-27b' -> 'qwen'.
     family = wanted_model_name.split("/")[0].lower()
 
@@ -128,7 +178,18 @@ def find_similar_models(all_model_names, wanted_model_name):
 
 
 def check_model_list(groq_client, main_model_name, helper_model_name):
-    """List Groq's models and check ours are there. Returns (main_found, helper_found)."""
+    """List every model Groq offers, mark ours, and check that ours are there.
+
+    If a model is missing, it prints the closest names so you can pick one.
+
+    Args:
+        groq_client (GroqClient): A ready client.
+        main_model_name (str): The main model name to look for.
+        helper_model_name (str): The helper model name to look for.
+
+    Returns:
+        tuple: Two values (bool): main_found and helper_found.
+    """
     all_model_names = groq_client.list_available_models()
     print(f"  Groq offers {len(all_model_names)} models:")
     print()
@@ -168,7 +229,20 @@ def check_model_list(groq_client, main_model_name, helper_model_name):
 # Step 3: one real test message per model
 # ------------------------------------------------------------------
 def send_test_message(groq_client, model_name, role):
-    """Send one short message to a model. Returns True if a reply came back."""
+    """Send one short test message to a model and print its reply and numbers.
+
+    The model is asked to reply with one exact sentence. Errors are caught and
+    printed as "FAILED: ..." instead of stopping the script.
+
+    Args:
+        groq_client (GroqClient): A ready client.
+        model_name (str): The Groq model name to test.
+        role (str): "main" or "helper". Picks the temperature, output limit and
+            extra settings from config.py.
+
+    Returns:
+        bool: True if the model sent back a non-empty reply, otherwise False.
+    """
     messages = make_messages(
         "You are a test assistant. Follow the instruction exactly.",
         f"Reply with exactly this sentence and nothing else: Hello from the {role} model.",
@@ -224,7 +298,17 @@ def send_test_message(groq_client, model_name, role):
 # Step 4: fake limit tests (no real calls)
 # ------------------------------------------------------------------
 def test_reading_limit_messages():
-    """Check that the limit kind and the waiting time are read correctly."""
+    """Check that the limit kind and the waiting time are read correctly from Groq messages.
+
+    Uses the examples in READING_TEST_CASES and prints one row per example.
+    No real calls are made.
+
+    Args:
+        None.
+
+    Returns:
+        bool: True if every example was read correctly.
+    """
     print(f"  {'Message (start)':<44} {'Kind':<11} {'Wait (s)':>9}  Result")
     print(f"  {'-' * 44} {'-' * 11} {'-' * 9}  {'-' * 6}")
 
@@ -251,7 +335,17 @@ def test_reading_limit_messages():
 
 
 def test_daily_limit_switch():
-    """A fake daily limit on the first key must switch to the second key."""
+    """Check that a fake daily limit on the first key switches to the second key.
+
+    No real calls are made and no key is really used up.
+
+    Args:
+        None.
+
+    Returns:
+        bool: True if the switch went from key position 0 to 1. Also True (with a
+            "Skipped" note) when there are fewer than 2 keys.
+    """
     groq_client = GroqClient(show_messages=True)
     model_name = config.HELPER_MODEL_NAME
 
@@ -270,7 +364,17 @@ def test_daily_limit_switch():
 
 
 def test_per_minute_wait():
-    """A fake per-minute limit must wait and keep the SAME key."""
+    """Check that a fake per-minute limit waits and keeps the same key.
+
+    It really waits about 2.5 seconds (the 1.5 s in the fake message plus
+    config.EXTRA_WAIT_SECONDS). No real calls are made.
+
+    Args:
+        None.
+
+    Returns:
+        bool: True if the key did not change and one wait was counted.
+    """
     groq_client = GroqClient(show_messages=True)
     model_name = config.HELPER_MODEL_NAME
 
@@ -285,7 +389,16 @@ def test_per_minute_wait():
 
 
 def test_all_keys_used_up():
-    """With 2 fake keys, two daily limits must end in the clean stop message."""
+    """Check that using up every key ends in the clean stop message.
+
+    Uses a client with 2 fake keys and two fake daily limits. No real calls are made.
+
+    Args:
+        None.
+
+    Returns:
+        bool: True if AllKeysUsedUpError was raised with its message.
+    """
     groq_client = GroqClient(api_keys=["fake_key_a", "fake_key_b"], show_messages=True)
     model_name = config.HELPER_MODEL_NAME
     groq_client.get_current_key_position(model_name)
@@ -306,7 +419,17 @@ def test_all_keys_used_up():
 # Main steps
 # ------------------------------------------------------------------
 def main():
-    """Run the four checks and print a summary table."""
+    """Run the four checks and print a summary table.
+
+    Steps: load the keys, list the models, send one test message per model
+    (unless --skip-model-calls), and test key switching with fake messages.
+
+    Args:
+        None. Settings come from the terminal (see parse_arguments).
+
+    Returns:
+        None. Results are printed to the terminal.
+    """
     arguments = parse_arguments()
     total_steps = 4
     results = []

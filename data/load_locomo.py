@@ -42,7 +42,20 @@ ADVERSARIAL_CATEGORY_NUMBER = 5
 
 
 def read_raw_file(raw_file_path):
-    """Read the raw LoCoMo JSON file (a list of 10 conversations)."""
+    """Read the raw LoCoMo JSON file.
+
+    Args:
+        raw_file_path (pathlib.Path): Path of the downloaded file
+            (by default data/raw_locomo10.json).
+
+    Returns:
+        list of dict: The 10 raw samples (conversations), exactly as the benchmark
+            stores them.
+
+    Raises:
+        FileNotFoundError: If the file was not downloaded yet.
+        json.JSONDecodeError: If the file is broken.
+    """
     print(f"Reading {config.show_path(raw_file_path)} ...")
     with open(raw_file_path, "r", encoding="utf-8") as raw_file:
         raw_samples = json.load(raw_file)
@@ -50,9 +63,17 @@ def read_raw_file(raw_file_path):
 
 
 def find_session_numbers(raw_conversation):
-    """Find every session number in a conversation, in order: [1, 2, 3, ...].
+    """Find every session number in a conversation, in order.
 
-    Session keys look like "session_1". Keys like "session_1_date_time" are skipped.
+    Session keys look like "session_1". Keys such as "session_1_date_time" are
+    skipped, because their text after "session_" is not only digits.
+
+    Args:
+        raw_conversation (dict): The "conversation" part of one raw LoCoMo sample.
+
+    Returns:
+        list of int: Session numbers sorted from small to large (for example
+            [1, 2, 3]). Empty if there are no sessions.
     """
     session_numbers = []
     for key in raw_conversation:
@@ -68,7 +89,20 @@ def find_session_numbers(raw_conversation):
 
 
 def build_turn_text(raw_turn):
-    """Get the text of one turn. If an image was shared, add its description."""
+    """Get the text of one turn, adding the description of a shared image if there is one.
+
+    Args:
+        raw_turn (dict): One raw LoCoMo turn. Uses the keys "text" and (optional)
+            "blip_caption", a short automatic description of a shared image.
+
+    Returns:
+        str: The text with spaces trimmed at both ends. If an image was shared,
+            " [shares an image: <description>]" is added at the end.
+
+    Example:
+        {"text": "Look!", "blip_caption": "a dog on a beach"}
+        gives "Look! [shares an image: a dog on a beach]"
+    """
     text = raw_turn.get("text", "")
 
     image_caption = raw_turn.get("blip_caption")
@@ -79,12 +113,22 @@ def build_turn_text(raw_turn):
 
 
 def build_turns(raw_conversation):
-    """Turn every session into numbered turns.
+    """Turn every session of a conversation into numbered turns.
 
-    Returns three things:
-    - the list of turns
-    - a dictionary: dia_id (for example "D1:3") -> turn number
-    - the date of the last session (used as the question date)
+    Turn numbers count across the whole conversation (0, 1, 2, ...). Empty
+    sessions are skipped.
+
+    Args:
+        raw_conversation (dict): The "conversation" part of one raw LoCoMo sample,
+            with keys such as session_1, session_1_date_time, session_2, ...
+
+    Returns:
+        tuple: Three values.
+            - all_turns (list of dict): every turn in the common format, in order.
+            - dia_id_to_turn_number (dict): LoCoMo's turn name (for example "D1:3")
+              mapped to our turn number (int).
+            - last_session_date (str): date of the last non-empty session, used as
+              the question date. "" if there are no sessions.
     """
     all_turns = []
     dia_id_to_turn_number = {}
@@ -127,10 +171,21 @@ def build_turns(raw_conversation):
 
 
 def split_evidence_ids(raw_evidence_list):
-    """Clean the evidence list.
+    """Clean an evidence list so every entry holds exactly one turn name.
 
-    A few evidence entries hold more than one id, like "D1:3; D2:4".
-    This splits them into separate, clean ids: ["D1:3", "D2:4"].
+    A few LoCoMo evidence entries hold more than one turn name, separated by ";"
+    or ",". This splits them apart and drops empty pieces.
+
+    Args:
+        raw_evidence_list (list): The raw "evidence" list of one question. Entries
+            are usually str but are turned into text first, so other types do not
+            crash it. Can be empty.
+
+    Returns:
+        list of str: Clean turn names in order.
+
+    Example:
+        ["D1:3; D2:4", "D5:1"] gives ["D1:3", "D2:4", "D5:1"]
     """
     clean_ids = []
     for evidence_entry in raw_evidence_list:
@@ -148,8 +203,21 @@ def split_evidence_ids(raw_evidence_list):
 def convert_one_sample(raw_sample, skip_adversarial, problem_counts):
     """Convert one raw LoCoMo sample into one conversation with many questions.
 
-    problem_counts is a dictionary that this function adds to, so we can
-    report skipped questions and unknown evidence ids at the end.
+    Question ids are "<sample_id>_q<position>", where the position counts every
+    original question (also the skipped ones), so ids always match the raw file.
+
+    Args:
+        raw_sample (dict): One raw LoCoMo sample with the keys sample_id,
+            conversation and qa.
+        skip_adversarial (bool): If True, category 5 (adversarial) questions are
+            left out.
+        problem_counts (dict): Counters this function adds to. Must already have
+            the keys "skipped_adversarial_questions" and "unknown_evidence_ids",
+            both starting at 0.
+
+    Returns:
+        dict: One conversation in the common format. Evidence names that do not
+            match any turn are left out and counted in problem_counts.
     """
     sample_id = raw_sample["sample_id"]
     raw_conversation = raw_sample["conversation"]
@@ -206,7 +274,23 @@ def convert_one_sample(raw_sample, skip_adversarial, problem_counts):
 
 
 def load_locomo(raw_file_path=config.LOCOMO_RAW_FILE, skip_adversarial=config.LOCOMO_SKIP_ADVERSARIAL):
-    """Read the raw file and return all conversations in the common format."""
+    """Read the raw LoCoMo file and return all conversations in the common format.
+
+    Shows a progress bar while converting, then prints how many adversarial
+    questions were skipped and how many evidence names were not found.
+
+    Args:
+        raw_file_path (pathlib.Path): Path of the downloaded file. Default:
+            config.LOCOMO_RAW_FILE.
+        skip_adversarial (bool): Leave out category 5 questions. Default:
+            config.LOCOMO_SKIP_ADVERSARIAL (True).
+
+    Returns:
+        list of dict: 10 conversations in the common format, in the file's order.
+
+    Raises:
+        FileNotFoundError: If the file was not downloaded yet.
+    """
     raw_samples = read_raw_file(raw_file_path)
 
     problem_counts = {

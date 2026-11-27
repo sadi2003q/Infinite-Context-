@@ -53,7 +53,17 @@ MODEL_CODE_FILE_NAME = "<model code>"
 # ------------------------------------------------------------------
 @dataclass
 class CodeResult:
-    """What happened when one piece of model code was run."""
+    """What happened when one piece of model code was run.
+
+    Attributes:
+        output_text (str): What the model sees: everything printed, plus a short
+            error line if there was an error, cut to the maximum size.
+        full_output_length (int): Length of the full output before cutting.
+        was_cut (bool): True if the output was longer than the maximum and was cut.
+        had_error (bool): True if the code raised an error or ran too long.
+        timed_out (bool): True if the code ran past the time limit.
+        seconds_taken (float): How long the run took.
+    """
 
     output_text: str          # what the model sees (cut to the maximum size)
     full_output_length: int   # length of the full output before cutting
@@ -67,16 +77,39 @@ class CodeResult:
 # Time limit
 # ------------------------------------------------------------------
 class CodeTimeLimitError(Exception):
-    """Raised inside the model's code when it runs past the time limit."""
+    """Raised inside the model's code when it runs past the time limit.
+
+    It is caught by PythonEnvironment.run_code and never reaches the caller.
+    """
 
 
 def stop_code_at_time_limit(signal_number, stack_frame):
-    """Called by the operating system's alarm when time runs out."""
+    """Stop the running code by raising CodeTimeLimitError.
+
+    The operating system's alarm calls this function when the time limit is
+    reached. Its two parameters are given by the operating system.
+
+    Args:
+        signal_number (int): The number of the signal (the alarm signal).
+        stack_frame (frame): Where the program was when the alarm rang. Not used.
+
+    Raises:
+        CodeTimeLimitError: Always.
+    """
     raise CodeTimeLimitError()
 
 
 def time_limit_is_supported():
-    """The alarm signal works on Mac and Linux (our machines)."""
+    """Check whether the alarm signal that enforces the time limit exists on this machine.
+
+    It exists on Mac and Linux. Without it, code runs without a time limit.
+
+    Args:
+        None.
+
+    Returns:
+        bool: True if the time limit can be used.
+    """
     return hasattr(signal, "SIGALRM")
 
 
@@ -84,7 +117,19 @@ def time_limit_is_supported():
 # Small helpers
 # ------------------------------------------------------------------
 def cut_output(full_output, maximum_characters):
-    """Keep the start of the output, and say how much was cut. Returns (text, was_cut)."""
+    """Keep the start of a long output, and add a note saying how much was cut.
+
+    Args:
+        full_output (str): Everything the code printed.
+        maximum_characters (int): The largest number of characters to keep.
+            Must be 1 or more.
+
+    Returns:
+        tuple: Two values.
+            - output_text (str): the output, or its first maximum_characters
+              characters followed by "... [output cut: N more characters not shown]".
+            - was_cut (bool): True if anything was cut.
+    """
     if len(full_output) <= maximum_characters:
         return full_output, False
 
@@ -97,7 +142,15 @@ def cut_output(full_output, maximum_characters):
 def make_short_error_message(error):
     """Turn an error into one short line, with the line number in the model's code.
 
-    Example: "Error on line 2: NameError: name 'contxt' is not defined"
+    The line number comes from the model's code only, never from this file, so
+    the model knows exactly which of its lines to fix.
+
+    Args:
+        error (BaseException): The error raised while running the model's code.
+
+    Returns:
+        str: For example "Error on line 2: NameError: name 'contxt' is not defined".
+            If no line in the model's code is found, the line number is left out.
     """
     error_type_name = type(error).__name__
     error_text = str(error)
@@ -118,11 +171,22 @@ def make_short_error_message(error):
 
 
 def split_last_expression(code_text):
-    """Split the code into (all lines except a last expression, the last expression).
+    """Prepare the model's code to run, keeping its last line apart if it is a value.
 
-    Example: for "x = 5\\nx + 1", the last expression is "x + 1".
-    Its value is printed afterwards, the way a notebook shows it.
-    If the last line is not an expression (for example "x = 5"), it returns None for it.
+    If the last line is an expression (for example "len(context)"), its value is
+    printed after the run, the way a notebook shows it. If the last line is not an
+    expression (for example "x = 5"), nothing extra is printed.
+
+    Args:
+        code_text (str): The Python code written by the model.
+
+    Returns:
+        tuple: Two compiled code objects.
+            - statements_code: every line except a last expression.
+            - last_expression_code: the last expression, or None if there is none.
+
+    Raises:
+        SyntaxError: If the code cannot be read as Python (for example a missing ":").
     """
     syntax_tree = ast.parse(code_text, filename=MODEL_CODE_FILE_NAME)
 
@@ -144,7 +208,20 @@ def split_last_expression(code_text):
 # The environment
 # ------------------------------------------------------------------
 class PythonEnvironment:
-    """Holds the context as a variable and runs the model's code."""
+    """Holds the context as a Python variable and runs the model's code on it.
+
+    All runs share one set of variables, so a variable made in one run is still
+    there in the next run.
+
+    Attributes:
+        output_max_characters (int): The most characters of output the model sees
+            from one run.
+        time_limit_seconds (int): The longest one run may take.
+        number_of_runs (int): How many pieces of code have been run so far.
+        variables (dict): The shared variables. Starts with "context" only.
+        harness_names (set of str): Names added by the harness (not the model),
+            such as "context" and functions added with add_function.
+    """
 
     def __init__(
         self,
@@ -154,7 +231,14 @@ class PythonEnvironment:
     ):
         """Store the context in a fresh set of variables.
 
-        context: the long text (or list, or dictionary) the model will search.
+        Args:
+            context (str, list or dict): The long text (or list, or dictionary) the
+                model will search. It is stored as the variable `context`.
+            output_max_characters (int): The most characters of output the model sees
+                from one run. Must be 1 or more. Default:
+                config.CODE_OUTPUT_MAX_CHARACTERS.
+            time_limit_seconds (int): The longest one run may take, in whole seconds.
+                Must be 1 or more. Default: config.CODE_TIME_LIMIT_SECONDS.
         """
         self.output_max_characters = output_max_characters
         self.time_limit_seconds = time_limit_seconds
@@ -171,7 +255,23 @@ class PythonEnvironment:
 
     # -------------------------------------------------- adding functions
     def add_function(self, name, function):
-        """Make a function available to the model's code under the given name."""
+        """Make a function available to the model's code under a given name.
+
+        Used in Stage 3 to give the model a function that sends a chunk of text to
+        the helper model.
+
+        Args:
+            name (str): The name the model will use. Must be a valid Python name and
+                should not be "context".
+            function (callable): The function to add.
+
+        Returns:
+            None.
+
+        Example:
+            environment.add_function("ask_helper", ask_helper_function)
+            The model can then write: ask_helper("Summarise this: " + context[:5000])
+        """
         self.variables[name] = function
         self.harness_names.add(name)
 
@@ -179,9 +279,17 @@ class PythonEnvironment:
     def describe_context(self):
         """Return a short description of the context, for the main model's input.
 
-        Example:
-            The variable `context` is a str with 1,234,567 characters.
-            It starts with: "[turn 0 | session 1 | Caroline] Hey Mel! ..."
+        It says the type and size of `context` and shows its first
+        config.CONTEXT_PREVIEW_CHARACTERS characters. This is all the model gets to
+        see of the context directly.
+
+        Args:
+            None.
+
+        Returns:
+            str: Two lines, for example
+                The variable `context` is a str with 1,234,567 characters.
+                It starts with: "[turn 0 | session 1 | Caroline] Hey Mel! ..."
         """
         context = self.variables["context"]
         preview_length = config.CONTEXT_PREVIEW_CHARACTERS
@@ -217,7 +325,23 @@ class PythonEnvironment:
 
     # -------------------------------------------------- running code
     def run_code(self, code_text):
-        """Run one piece of model code and return a CodeResult."""
+        """Run one piece of model code and return what happened.
+
+        Steps: check the code can be read, run it while catching everything it
+        prints, show the value of a last expression, turn any error into one short
+        line, stop it at the time limit, and cut long output. An error in the model's
+        code never crashes the program; only Ctrl+C from you stops it.
+
+        Args:
+            code_text (str): The Python code written by the model.
+
+        Returns:
+            CodeResult: The output the model sees and details about the run. If
+                nothing was printed, output_text is "(the code ran and printed nothing)".
+
+        Raises:
+            KeyboardInterrupt: If you press Ctrl+C while the code runs.
+        """
         self.number_of_runs = self.number_of_runs + 1
         start_time = time.time()
 
@@ -288,28 +412,64 @@ class PythonEnvironment:
         return result
 
     def start_time_limit(self):
-        """Start the alarm that stops code running past the time limit."""
+        """Start the alarm that stops code running past the time limit.
+
+        Does nothing on machines without the alarm signal.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
         if time_limit_is_supported():
             signal.signal(signal.SIGALRM, stop_code_at_time_limit)
             signal.alarm(self.time_limit_seconds)
 
     def stop_time_limit(self):
-        """Switch the alarm off after the code finished."""
+        """Switch the alarm off after the code finished.
+
+        Does nothing on machines without the alarm signal.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+        """
         if time_limit_is_supported():
             signal.alarm(0)
 
     # -------------------------------------------------- reading variables
     def get_variable_as_text(self, variable_name):
-        """Return (found, text) for a variable the model made.
+        """Return the value of a variable as text, if it exists.
 
-        Used when the model ends with FINAL_VAR(name): its answer is in a variable.
+        Used when the model ends with FINAL_VAR(name), meaning its answer is stored
+        in a variable.
+
+        Args:
+            variable_name (str): The name of the variable.
+
+        Returns:
+            tuple: Two values.
+                - found (bool): True if the variable exists.
+                - text (str): its value turned into text, or "" if not found.
         """
         if variable_name not in self.variables:
             return False, ""
         return True, str(self.variables[variable_name])
 
     def list_model_variables(self):
-        """Return the names of the variables the model made itself (not the harness ones)."""
+        """Return the names of the variables the model made itself.
+
+        Names added by the harness (such as "context") are left out.
+
+        Args:
+            None.
+
+        Returns:
+            list of str: Variable names, in the order they were made.
+        """
         model_variable_names = []
         for name in self.variables:
             if name not in self.harness_names:
@@ -321,7 +481,19 @@ class PythonEnvironment:
 # A small demonstration (no model calls)
 # ------------------------------------------------------------------
 def run_demonstration():
-    """Show, step by step, what the environment does with different kinds of code."""
+    """Show, step by step, what the environment does with different kinds of code.
+
+    No model is used: the 10 pieces of code are written by hand as examples of
+    what a model might write. The context is made up: 2,000 identical filler
+    lines (the "haystack") with one different line hidden at line 1235 (the
+    "needle"). The time limit is set to 2 seconds here.
+
+    Args:
+        None.
+
+    Returns:
+        None. Everything is printed to the terminal.
+    """
     # A small made-up context with one hidden sentence (the "needle").
     lines = []
     for line_number in range(1, 2001):

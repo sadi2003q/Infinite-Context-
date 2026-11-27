@@ -170,12 +170,23 @@ RANDOM_SEED = 42
 # Showing paths in the terminal
 # ------------------------------------------------------------------
 def show_path(path):
-    """Return a path as short text, relative to the project folder.
+    """Turn a path into short text, relative to the project folder.
 
-    Example: /home/you/Coding/Infinite-Context-/data/raw_locomo10.json
-             becomes data/raw_locomo10.json
-    Every script uses this when it prints a path, so the output stays short
-    and looks the same on every machine.
+    Every script uses this when it prints a path, so the terminal output stays
+    short and looks the same on every machine.
+
+    Args:
+        path (str or pathlib.Path): Any file or folder path. It can be absolute
+            or relative, and the file does not need to exist.
+
+    Returns:
+        str: The path relative to the project folder, written with "/" between
+            folders (for example "data/raw_locomo10.json"). If the path is outside
+            the project folder, the full absolute path is returned instead.
+
+    Example:
+        show_path("/home/you/Coding/Infinite-Context-/data/raw_locomo10.json")
+        gives "data/raw_locomo10.json"
     """
     full_path = Path(path).resolve()
 
@@ -191,7 +202,21 @@ def show_path(path):
 # Print all settings
 # ------------------------------------------------------------------
 def print_all_settings():
-    """Print every setting in this file, one per line."""
+    """Print every setting in this file, one per line.
+
+    A setting is any name written in CAPITAL letters. Paths are shown relative
+    to the project folder (see show_path). Functions and other names are skipped.
+
+    Args:
+        None.
+
+    Returns:
+        None. The settings are printed to the terminal.
+
+    Example:
+        Running "python config.py" calls this function and prints lines such as
+        MAIN_MODEL_NAME = qwen/qwen3.8-27b
+    """
     print("Current default settings (from config.py):")
     print("-" * 50)
 

@@ -50,7 +50,27 @@ RAW_FILES = {
 # Terminal arguments
 # ------------------------------------------------------------------
 def parse_arguments():
-    """Read the terminal arguments."""
+    """Read the terminal arguments of this script.
+
+    Args:
+        None. The arguments come from the terminal command.
+
+    Returns:
+        argparse.Namespace: The chosen settings.
+            - benchmarks (list of str): which benchmarks to process. Allowed:
+              "longmemeval_s", "locomo". Default: both.
+            - longmemeval_dev_share (float): share of LongMemEval-S questions that
+              go to dev. Should be between 0 and 1. Default:
+              config.LONGMEMEVAL_DEV_SHARE.
+            - locomo_dev_conversations (int): how many of the 10 LoCoMo
+              conversations go to dev. Should be between 0 and 10. Default:
+              config.LOCOMO_DEV_CONVERSATION_COUNT.
+            - seed (int): random seed for the split. Default: config.RANDOM_SEED.
+            - remake_split (bool): ignore the saved split and make a new one.
+              Default: False.
+            - samples_to_check (int): how many random dev conversations to check.
+              Default: config.NUMBER_OF_SAMPLES_TO_CHECK.
+    """
     parser = argparse.ArgumentParser(
         description="Convert benchmarks to the common format and split them into dev and test."
     )
@@ -100,8 +120,23 @@ def parse_arguments():
 def split_longmemeval_by_question_type(conversations, dev_share, random_seed):
     """Split LongMemEval-S so dev and test have the same mix of question types.
 
-    Example: if there are 30 temporal questions and dev_share is 0.3,
-    then 9 temporal questions go to dev and 21 go to test.
+    For each question type, the conversation ids are sorted, shuffled with the
+    fixed seed, and the first part goes to dev. So the same seed always gives the
+    same split.
+
+    Args:
+        conversations (list of dict): LongMemEval-S conversations in the common
+            format. Each must have exactly one question.
+        dev_share (float): Share of each type that goes to dev, between 0 and 1.
+            The count per type is rounded (for example 30 x 0.3 = 9).
+        random_seed (int): Seed for the shuffle.
+
+    Returns:
+        tuple: Two lists of conversation ids (str): dev_ids and test_ids.
+
+    Example:
+        With 30 temporal questions and dev_share 0.3, 9 temporal questions go to
+        dev and 21 to test.
     """
     random_generator = random.Random(random_seed)
 
@@ -129,7 +164,20 @@ def split_longmemeval_by_question_type(conversations, dev_share, random_seed):
 
 
 def split_locomo_by_conversation(conversations, dev_conversation_count, random_seed):
-    """Put whole LoCoMo conversations into dev or test."""
+    """Put whole LoCoMo conversations into dev or test.
+
+    Whole conversations are kept together, so a conversation's memory only has
+    to be built for the part it belongs to (this saves Groq calls later).
+
+    Args:
+        conversations (list of dict): LoCoMo conversations in the common format.
+        dev_conversation_count (int): How many conversations go to dev. Must be
+            between 0 and the number of conversations.
+        random_seed (int): Seed for the shuffle.
+
+    Returns:
+        tuple: Two lists of conversation ids (str): dev_ids and test_ids.
+    """
     random_generator = random.Random(random_seed)
 
     all_ids = []
@@ -145,7 +193,21 @@ def split_locomo_by_conversation(conversations, dev_conversation_count, random_s
 
 
 def get_or_make_split(benchmark_name, conversations, arguments):
-    """Reuse the saved split if there is one; otherwise make a new one and save it."""
+    """Reuse the saved split if there is one; otherwise make a new split and save it.
+
+    The saved file also records the seed and settings used, so the split can be
+    explained later.
+
+    Args:
+        benchmark_name (str): "longmemeval_s" or "locomo".
+        conversations (list of dict): All conversations of that benchmark, in the
+            common format.
+        arguments (argparse.Namespace): The terminal settings (see parse_arguments).
+            Uses remake_split, seed and the dev size setting of the benchmark.
+
+    Returns:
+        tuple: Two lists of conversation ids (str): dev_ids and test_ids.
+    """
     split_ids_path = get_split_ids_file_path(benchmark_name)
 
     # Reuse the saved split, so it stays the same on every machine and every run.
@@ -183,7 +245,19 @@ def get_or_make_split(benchmark_name, conversations, arguments):
 
 
 def pick_conversations(conversations, wanted_ids):
-    """Return the conversations whose ids are in wanted_ids, in the order of wanted_ids."""
+    """Return the conversations whose ids are in a list, in the order of that list.
+
+    Args:
+        conversations (list of dict): All conversations of a benchmark.
+        wanted_ids (list of str): The conversation ids to pick.
+
+    Returns:
+        list of dict: The picked conversations.
+
+    Raises:
+        ValueError: If an id in wanted_ids is not in the data. This means the raw
+            file changed since the split was made.
+    """
     conversation_by_id = {}
     for conversation in conversations:
         conversation_by_id[conversation["conversation_id"]] = conversation
@@ -209,7 +283,15 @@ def pick_conversations(conversations, wanted_ids):
 # Printing and checking
 # ------------------------------------------------------------------
 def print_counts_table(dev_conversations, test_conversations):
-    """Print conversations and questions per type for dev, test and total."""
+    """Print a table of questions per type, plus totals, for dev, test and both.
+
+    Args:
+        dev_conversations (list of dict): The dev conversations.
+        test_conversations (list of dict): The test conversations.
+
+    Returns:
+        None. The table is printed to the terminal.
+    """
     dev_counts = count_questions_per_type(dev_conversations)
     test_counts = count_questions_per_type(test_conversations)
 
@@ -235,7 +317,19 @@ def print_counts_table(dev_conversations, test_conversations):
 
 
 def find_problems_in_conversation(conversation):
-    """Check one conversation and return a list of problems found (empty list = all good)."""
+    """Check one conversation and list every problem found.
+
+    Checks: it has turns; turn numbers are 0, 1, 2, ... in order; it has
+    questions; no question is empty; no answer is empty (except abstention
+    questions); every evidence turn number points to a real turn.
+
+    Args:
+        conversation (dict): One conversation in the common format.
+
+    Returns:
+        list of str: One short description per problem. An empty list means the
+            conversation is fine.
+    """
     problems = []
     number_of_turns = len(conversation["turns"])
 
@@ -267,7 +361,19 @@ def find_problems_in_conversation(conversation):
 
 
 def shorten(text, maximum_length):
-    """Cut long text and add '...' so it fits on one line."""
+    """Cut long text so it fits on one line, adding "..." at the end.
+
+    Line breaks are replaced by spaces.
+
+    Args:
+        text (str): Any text.
+        maximum_length (int): The largest number of characters to keep. Must be
+            0 or more.
+
+    Returns:
+        str: The text unchanged if it is short enough, otherwise its first
+            maximum_length characters followed by "...".
+    """
     text = text.replace("\n", " ")
     if len(text) <= maximum_length:
         return text
@@ -275,7 +381,21 @@ def shorten(text, maximum_length):
 
 
 def check_random_samples(benchmark_name, number_of_samples, random_seed):
-    """Load the saved dev file again and check a few random conversations."""
+    """Load the saved dev file again and check a few random conversations.
+
+    This proves the saved file can be read back. It prints OK or PROBLEM for each
+    sample, then one example question with its evidence turn.
+
+    Args:
+        benchmark_name (str): "longmemeval_s" or "locomo".
+        number_of_samples (int): How many conversations to check. If the dev split
+            is smaller, all of it is checked.
+        random_seed (int): Seed for picking the samples.
+
+    Returns:
+        bool: True if every checked sample is fine. False if any problem was found
+            or the dev split is empty.
+    """
     dev_file_path = get_processed_file_path(benchmark_name, "dev")
     loaded_conversations = load_conversations(dev_file_path)
 
@@ -327,14 +447,33 @@ def check_random_samples(benchmark_name, number_of_samples, random_seed):
 # Main steps
 # ------------------------------------------------------------------
 def load_benchmark(benchmark_name):
-    """Convert one raw benchmark file into the common format."""
+    """Convert one raw benchmark file into the common format.
+
+    Args:
+        benchmark_name (str): "longmemeval_s" or "locomo".
+
+    Returns:
+        list of dict: All conversations of that benchmark.
+    """
     if benchmark_name == "longmemeval_s":
         return load_longmemeval_s()
     return load_locomo()
 
 
 def process_one_benchmark(benchmark_name, arguments):
-    """Convert, split, save and check one benchmark. Returns True if all checks passed."""
+    """Convert, split, save and check one benchmark.
+
+    Steps: check the raw file exists, convert it, get the split, save the dev and
+    test files, print the counts, check random samples.
+
+    Args:
+        benchmark_name (str): "longmemeval_s" or "locomo".
+        arguments (argparse.Namespace): The terminal settings (see parse_arguments).
+
+    Returns:
+        bool: True if everything worked and all checks passed. False if the raw
+            file is missing or a check failed.
+    """
     print()
     print("-" * 60)
     print(f"{benchmark_name}")
@@ -367,7 +506,14 @@ def process_one_benchmark(benchmark_name, arguments):
 
 
 def main():
-    """Process every chosen benchmark and print a final status line."""
+    """Process every chosen benchmark, then print one status line per benchmark.
+
+    Args:
+        None. Settings come from the terminal (see parse_arguments).
+
+    Returns:
+        None. Results are printed and files are saved in data/.
+    """
     arguments = parse_arguments()
 
     print("=" * 60)
