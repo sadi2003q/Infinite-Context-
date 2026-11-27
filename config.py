@@ -67,6 +67,12 @@ HELPER_MODEL_TEMPERATURE = 0.0
 MAIN_MODEL_MAX_OUTPUT_TOKENS = 4096
 HELPER_MODEL_MAX_OUTPUT_TOKENS = 2048
 
+# Extra settings sent to Groq with every call, only if a model needs them.
+# Example for later: {"reasoning_effort": "low"} for gpt-oss models.
+# Empty for now; Stage 1's model check tells us if anything is needed.
+MAIN_MODEL_EXTRA_SETTINGS = {}
+HELPER_MODEL_EXTRA_SETTINGS = {}
+
 
 # ------------------------------------------------------------------
 # Groq limits and retries (used by harness/groq_client.py)
@@ -88,6 +94,10 @@ MAX_PER_MINUTE_RETRIES_PER_KEY = 5
 # How many times we retry after a short network or server error
 # (not a limit error) before stopping the run.
 MAX_NETWORK_ERROR_RETRIES = 3
+
+# How long to wait before retrying after a network or server error.
+# The wait doubles each time: 5 s, then 10 s, then 20 s.
+NETWORK_ERROR_FIRST_WAIT_SECONDS = 5
 
 
 # ------------------------------------------------------------------
