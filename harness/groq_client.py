@@ -2,8 +2,10 @@
 The ONE door to Groq. Every model call in the project goes through this file.
 
 What it does:
-- Reads all Groq API keys from the .env file (GROQ_API_KEYS=key1,key2,...).
-  On Kaggle it can also read them from a Kaggle Secret with the same name.
+- Reads all Groq API keys from the .env file in the project folder, written as:
+      GROQ_API_KEY_1=...
+      GROQ_API_KEY_2=...
+      ...
 - Sends messages to the main model or the helper model and returns the reply.
 - Handles Groq's limits by itself:
     * DAILY limit (tokens or requests per day): this key is used up for today
@@ -56,10 +58,6 @@ class AllKeysUsedUpError(Exception):
     """Raised when every API key has hit its daily limit for a model."""
 
 
-class MissingApiKeysError(Exception):
-    """Raised when no API keys can be found in .env, the environment or Kaggle Secrets."""
-
-
 class RequestTooLargeError(Exception):
     """Raised when one request is bigger than a model accepts. Waiting will not help."""
 
@@ -83,53 +81,70 @@ class ModelReply:
 # ------------------------------------------------------------------
 # Reading the API keys
 # ------------------------------------------------------------------
-def split_keys_text(keys_text):
-    """Turn 'key1,key2,key3' into ['key1', 'key2', 'key3'], skipping empty pieces."""
-    api_keys = []
-    for piece in keys_text.split(","):
-        piece = piece.strip()
-        if piece != "":
-            api_keys.append(piece)
-    return api_keys
+def read_key_number(variable_name):
+    """Return the number at the end of a key name, or None if it is not a key name.
 
+    Example: 'GROQ_API_KEY_7' -> 7,   'GROQ_API_KEY_X' -> None,   'HOME' -> None
+    """
+    if not variable_name.startswith(config.GROQ_API_KEY_PREFIX):
+        return None
 
-def read_keys_from_kaggle_secret():
-    """On Kaggle, read the keys from a Kaggle Secret. Returns '' anywhere else."""
-    try:
-        from kaggle_secrets import UserSecretsClient
-    except ImportError:
-        # Not on Kaggle: the kaggle_secrets library only exists there.
-        return ""
+    number_part = variable_name[len(config.GROQ_API_KEY_PREFIX):]
+    if not number_part.isdigit():
+        return None
 
-    try:
-        secrets_client = UserSecretsClient()
-        return secrets_client.get_secret(config.GROQ_API_KEYS_VARIABLE_NAME)
-    except Exception:
-        # On Kaggle, but the secret was not added to this notebook.
-        return ""
+    return int(number_part)
 
 
 def load_api_keys():
-    """Find the Groq API keys. Looks in .env first, then the environment, then Kaggle Secrets."""
-    # Step 1: load the .env file (if it exists) into the environment variables.
-    load_dotenv(config.ENV_FILE_PATH)
+    """Read every GROQ_API_KEY_<number> from the .env file, sorted by number.
 
-    # Step 2: read the keys from the environment variable.
-    keys_text = os.environ.get(config.GROQ_API_KEYS_VARIABLE_NAME, "")
+    Returns two lists of the same length:
+    - the keys themselves
+    - their numbers from the .env file (used only for printing, e.g. "key 7 of 29")
 
-    # Step 3: if nothing was found, try Kaggle Secrets.
-    if keys_text.strip() == "":
-        keys_text = read_keys_from_kaggle_secret()
+    If no key is found, it prints a clear message and stops the program.
+    """
+    # Step 1: load the .env file into the environment variables.
+    env_file_found = load_dotenv(config.ENV_FILE_PATH)
 
-    api_keys = split_keys_text(keys_text)
+    # Step 2: collect every variable named GROQ_API_KEY_<number> that has a value.
+    numbered_keys = []
+    for variable_name in os.environ:
+        key_number = read_key_number(variable_name)
+        if key_number is None:
+            continue
 
+        key_value = os.environ[variable_name].strip()
+        if key_value == "":
+            continue
+
+        numbered_keys.append((key_number, key_value))
+
+    # Step 3: sort by number, so key 1 is used first, then key 2, and so on.
+    numbered_keys.sort()
+
+    key_numbers = []
+    api_keys = []
+    for key_number, key_value in numbered_keys:
+        key_numbers.append(key_number)
+        api_keys.append(key_value)
+
+    # Step 4: stop with a clear message (no long error trace) if nothing was found.
     if len(api_keys) == 0:
-        raise MissingApiKeysError(
-            f"No Groq API keys found. Add this line to {config.show_path(config.ENV_FILE_PATH)}:\n"
-            f"    {config.GROQ_API_KEYS_VARIABLE_NAME}=key1,key2,key3\n"
-            f"(On Kaggle, you can add a secret named {config.GROQ_API_KEYS_VARIABLE_NAME} instead.)"
+        env_file_text = config.show_path(config.ENV_FILE_PATH)
+        if env_file_found:
+            reason = f"{env_file_text} was found, but it has no lines named {config.GROQ_API_KEY_PREFIX}<number>."
+        else:
+            reason = f"{env_file_text} was not found in the project folder."
+        raise SystemExit(
+            f"No Groq API keys found. {reason}\n"
+            f"Write them in {env_file_text} like this:\n"
+            f"    {config.GROQ_API_KEY_PREFIX}1=your_first_key\n"
+            f"    {config.GROQ_API_KEY_PREFIX}2=your_second_key"
         )
-    return api_keys
+
+    return api_keys, key_numbers
 
 
 # ------------------------------------------------------------------
@@ -243,14 +258,18 @@ class GroqClient:
         show_messages: print key switches and waits in the terminal.
         """
         if api_keys is None:
-            api_keys = load_api_keys()
+            api_keys, key_numbers = load_api_keys()
+        else:
+            # Keys given directly: number them 1, 2, 3, ...
+            key_numbers = list(range(1, len(api_keys) + 1))
 
         self.api_keys = api_keys
+        self.key_numbers = key_numbers
         self.number_of_keys = len(api_keys)
         self.show_messages = show_messages
 
         # For each model: which key it uses now, and which keys are used up today.
-        # Key positions start at 0 inside the code; we print them starting at 1.
+        # Key positions start at 0 inside the code (position 0 = the first key).
         self.current_key_position_per_model = {}
         self.used_up_key_positions_per_model = {}
 
@@ -271,8 +290,11 @@ class GroqClient:
             tqdm.write(message)
 
     def key_label(self, key_position):
-        """Return text like 'key 7 of 29' (never the key itself)."""
-        return f"key {key_position + 1} of {self.number_of_keys}"
+        """Return text like 'key 7 of 29' (never the key itself).
+
+        The number is the one from the .env file (GROQ_API_KEY_7 -> key 7).
+        """
+        return f"key {self.key_numbers[key_position]} of {self.number_of_keys}"
 
     def get_connection(self, key_position):
         """Return the Groq connection object for one key, making it the first time."""

@@ -109,7 +109,7 @@ def get_split_ids_file_path(benchmark_name):
 
     Example: data/locomo_split_ids.json
     This file is small and IS committed to GitHub, so every machine
-    (Mac, Ubuntu server, Kaggle) uses exactly the same split.
+    uses exactly the same split.
     """
     file_name = f"{benchmark_name}_split_ids.json"
     return config.DATA_FOLDER / file_name

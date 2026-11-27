@@ -20,7 +20,7 @@ from pathlib import Path
 # Folder paths
 # ------------------------------------------------------------------
 # All paths are built from the folder that holds this file.
-# This way the same code works on the Mac, the Ubuntu server and Kaggle,
+# This way the same code works on any machine (Mac or Ubuntu server),
 # no matter where the project folder is placed.
 
 PROJECT_ROOT_FOLDER = Path(__file__).resolve().parent
@@ -41,9 +41,11 @@ ENV_FILE_PATH = PROJECT_ROOT_FOLDER / ".env"
 # ------------------------------------------------------------------
 # Groq API keys
 # ------------------------------------------------------------------
-# Name of the variable inside the .env file that holds all keys.
-# Inside .env it looks like this:  GROQ_API_KEYS=key1,key2,key3
-GROQ_API_KEYS_VARIABLE_NAME = "GROQ_API_KEYS"
+# Every key is one line in the .env file, numbered from 1:
+#     GROQ_API_KEY_1=...
+#     GROQ_API_KEY_2=...
+# Every line whose name starts with this text, followed by a number, is read as a key.
+GROQ_API_KEY_PREFIX = "GROQ_API_KEY_"
 
 
 # ------------------------------------------------------------------
@@ -158,7 +160,7 @@ def show_path(path):
     Example: /home/you/Coding/Infinite-Context-/data/raw_locomo10.json
              becomes data/raw_locomo10.json
     Every script uses this when it prints a path, so the output stays short
-    and looks the same on the Mac, the Ubuntu server and Kaggle.
+    and looks the same on every machine.
     """
     full_path = Path(path).resolve()
 

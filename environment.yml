@@ -21,7 +21,7 @@ channels:
   - conda-forge
 
 dependencies:
-  # Python itself. Version 3.11 is stable on Mac, Ubuntu and Kaggle.
+  # Python itself. Version 3.11 is stable on Mac and Ubuntu.
   - python=3.11
 
   # pip lets us install the libraries that are only published on PyPI
@@ -35,7 +35,7 @@ dependencies:
       # (main model and helper model) and lists the available models.
       - groq>=0.9.0
 
-      # Reads the .env file (GROQ_API_KEYS=key1,key2,...) into
+      # Reads the .env file (GROQ_API_KEY_1=..., GROQ_API_KEY_2=..., ...) into
       # environment variables, so keys are never written in code.
       - python-dotenv>=1.0.0
 

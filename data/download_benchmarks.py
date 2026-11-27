@@ -8,7 +8,6 @@ Run from the project folder:
     python -m data.download_benchmarks --force        (download again, even if the file exists)
 
 Files already downloaded are skipped, so running this twice is safe.
-On Kaggle, turn on "Internet" in the notebook settings first.
 """
 
 import argparse

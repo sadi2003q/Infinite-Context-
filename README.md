@@ -65,32 +65,26 @@ conda env update -f environment.yml --prune
 
 ### 2. Add your Groq API keys
 
-Create a file called `.env` in the project folder with one line.
-Put all your keys on that line, separated by commas, with no spaces:
+Create a file called `.env` in the project folder, with one key per line, numbered from 1:
 
 ```
-GROQ_API_KEYS=key1,key2,key3
+GROQ_API_KEY_1=your_first_key
+GROQ_API_KEY_2=your_second_key
+GROQ_API_KEY_3=your_third_key
 ```
 
 The `.env` file is listed in `.gitignore`, so it is never uploaded to GitHub.
 The code reads the keys from this file. It never prints the keys, only the key number
 (for example: `switched to key 7 of 29`).
 
-### 3. On Kaggle
-
-Install the two libraries in a notebook cell or terminal:
-
-```bash
-pip install groq python-dotenv tqdm requests
-```
-
-Then add the `.env` file the same way.
-
-### 4. Download the benchmarks and make the splits
+### 3. Download the benchmarks and make the splits
 
 ```bash
 python -m data.download_benchmarks
-python -m data.make_splits
+
+python -m data.make_splits \
+    --benchmarks longmemeval_s locomo \
+    --seed 42
 ```
 
 The first command downloads LongMemEval-S and LoCoMo into `data/`.
