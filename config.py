@@ -118,6 +118,14 @@ CONTEXT_PREVIEW_CHARACTERS = 300
 
 
 # ------------------------------------------------------------------
+# Recursive Language Model loop (used by harness/recursive_loop.py)
+# ------------------------------------------------------------------
+# The most rounds of "model writes code -> harness runs it" for one question.
+# When this is reached, the model is asked one last time for its final answer.
+RLM_MAX_LOOPS = 20
+
+
+# ------------------------------------------------------------------
 # Benchmarks (used by the scripts in data/)
 # ------------------------------------------------------------------
 # The benchmarks used in Phase 1. BEAM and the preference sets are added later.
