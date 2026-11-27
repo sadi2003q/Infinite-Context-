@@ -103,6 +103,21 @@ NETWORK_ERROR_FIRST_WAIT_SECONDS = 5
 
 
 # ------------------------------------------------------------------
+# Python environment (used by harness/python_environment.py)
+# ------------------------------------------------------------------
+# The model only sees this many characters of each code run's output.
+# Longer output is cut, so one print(context) cannot flood the model's input.
+# This value may be tuned in Stage 2 with the needle-in-a-haystack test.
+CODE_OUTPUT_MAX_CHARACTERS = 2000
+
+# One code run may take at most this many seconds; then it is stopped.
+CODE_TIME_LIMIT_SECONDS = 60
+
+# How many characters from the start of the context are shown in its description.
+CONTEXT_PREVIEW_CHARACTERS = 300
+
+
+# ------------------------------------------------------------------
 # Benchmarks (used by the scripts in data/)
 # ------------------------------------------------------------------
 # The benchmarks used in Phase 1. BEAM and the preference sets are added later.
