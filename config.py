@@ -54,7 +54,7 @@ GROQ_API_KEY_PREFIX = "GROQ_API_KEY_"
 # Main model: writes the code that searches the conversation.
 # Stage 1's model-list script checks that this name exists on Groq.
 # If it does not, we change it here to the closest available model.
-MAIN_MODEL_NAME = "qwen/qwen3.6-27b"
+MAIN_MODEL_NAME = "qwen/qwen3.8-27b"
 
 # Helper model: reads small chunks of text sent by the main model.
 HELPER_MODEL_NAME = "openai/gpt-oss-20b"
