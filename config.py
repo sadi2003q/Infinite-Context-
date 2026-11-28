@@ -126,6 +126,17 @@ RLM_MAX_LOOPS = 20
 
 
 # ------------------------------------------------------------------
+# Stage 2 test: needle in a haystack (experiments/phase1_stage2_needle_test.py)
+# ------------------------------------------------------------------
+# How many words of filler text (the "haystack") hide the secret sentence (the "needle").
+NEEDLE_TEST_WORD_COUNT = 200_000
+
+# Where the needle is hidden, as a share of the text: 0.1 = near the start,
+# 0.5 = the middle, 0.9 = near the end. One test is run per position.
+NEEDLE_TEST_POSITIONS = [0.1, 0.5, 0.9]
+
+
+# ------------------------------------------------------------------
 # Benchmarks (used by the scripts in data/)
 # ------------------------------------------------------------------
 # The benchmarks used in Phase 1. BEAM and the preference sets are added later.
