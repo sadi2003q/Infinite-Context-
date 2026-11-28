@@ -106,23 +106,23 @@ NETWORK_ERROR_FIRST_WAIT_SECONDS = 5
 # Python environment (used by harness/python_environment.py)
 # ------------------------------------------------------------------
 # The model only sees this many characters of each code run's output.
-# Longer output is cut, so one print(context) cannot flood the model's input.
+# Longer output is cut, so one print(conversation_history) cannot flood the model's input.
 # This value may be tuned in Stage 2 with the needle-in-a-haystack test.
 CODE_OUTPUT_MAX_CHARACTERS = 2000
 
 # One code run may take at most this many seconds; then it is stopped.
 CODE_TIME_LIMIT_SECONDS = 60
 
-# How many characters from the start of the context are shown in its description.
+# How many characters from the start of the history are shown in its description.
 CONTEXT_PREVIEW_CHARACTERS = 300
 
 
 # ------------------------------------------------------------------
-# Recursive Language Model loop (used by harness/recursive_loop.py)
+# Harness loop (used by harness/recursive_loop.py)
 # ------------------------------------------------------------------
 # The most rounds of "model writes code -> harness runs it" for one question.
 # When this is reached, the model is asked one last time for its final answer.
-RLM_MAX_LOOPS = 20
+HARNESS_MAX_LOOPS = 20
 
 
 # ------------------------------------------------------------------

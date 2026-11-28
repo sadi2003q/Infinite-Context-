@@ -1,19 +1,19 @@
 """
-Phase 1, Stage 2: a small, fully visible example of the Recursive Language Model.
+Phase 1, Stage 2: a small, fully visible example of the memory harness loop.
 
 It uses a tiny conversation (6 turns between Caroline and Melanie) and asks:
     "What is the name of Melanie's dog?"
 
 Then it shows EVERY step, so you can see exactly what happens:
     Step 0 - what the Python environment holds at the start,
-             and the only thing the main model is told about the context
+             and the only thing the main model is told about the history
     Step 1, 2, ... - for each round:
              the model's full reply, the code it wrote,
              what the environment holds after running the code (new variables marked),
              and the exact output sent back to the model
     End    - the final answer and the numbers
 
-It follows the same steps as RecursiveLanguageModel.answer() in
+It follows the same steps as MemoryHarness.answer() in
 harness/recursive_loop.py, using the same functions, but prints everything
 in between. It uses a few real calls to the main model.
 
@@ -30,11 +30,11 @@ import argparse
 
 import config
 from harness.groq_client import GroqClient
+from harness.recursive_loop import MemoryHarness
 from harness.recursive_loop import NO_CODE_NO_ANSWER_MESSAGE
-from harness.recursive_loop import RecursiveLanguageModel
 from harness.recursive_loop import build_code_output_message
 from harness.recursive_loop import find_code_blocks
-from harness.recursive_loop import find_final_answer
+from harness.recursive_loop import find_submitted_answer
 
 
 # ------------------------------------------------------------------
@@ -158,7 +158,8 @@ def describe_one_variable(value):
 def print_environment_variables(environment, names_seen_before):
     """Print every variable in the Python environment, marking new ones.
 
-    The built-in Python names (__builtins__) are not shown.
+    The built-in Python names (__builtins__) are not shown. Functions added by the
+    harness (such as submit_answer) are listed on one line at the end, not as variables.
 
     Args:
         environment (PythonEnvironment): The environment to show.
@@ -169,22 +170,33 @@ def print_environment_variables(environment, names_seen_before):
         set of str: Every variable name shown now, to pass to the next step.
 
     Example:
-        After the model runs "lines = context.split(...)", it prints
-            context   (str, 437 characters)          "[turn 0 | session 1 | ..."
-            lines     (list, 6 items)          NEW   ['[turn 0 | session 1 | ...
+        After the model runs "lines = conversation_history.split(...)", it prints
+            conversation_history   (str, 437 characters)
+                value: '[turn 0 | session 1 | ...
+            lines                  (list, 6 items)  NEW
+                value: ['[turn 0 | session 1 | ...
+            functions the model can call: submit_answer
     """
     names_now = set()
+    harness_function_names = []
     print("    environment.variables = {")
     for name in environment.variables:
         if name == "__builtins__":
             continue
-        names_now.add(name)
 
         value = environment.variables[name]
+
+        # Functions the harness added are listed apart, at the end.
+        if name in environment.harness_names and callable(value):
+            harness_function_names.append(name)
+            continue
+
+        names_now.add(name)
         new_marker = "" if name in names_seen_before else "  NEW"
-        print(f"        {name:<10} ({describe_one_variable(value)}){new_marker}")
+        print(f"        {name:<22} ({describe_one_variable(value)}){new_marker}")
         print(f"            value: {shorten(repr(value), 80)}")
     print("    }")
+    print(f"    functions the model can call: {', '.join(harness_function_names)}")
     return names_now
 
 
@@ -206,7 +218,7 @@ def parse_arguments():
     Example:
         python -m experiments.phase1_stage2_small_example --max-loops 4 --show-system-prompt
     """
-    parser = argparse.ArgumentParser(description="Show every step of the Recursive Language Model on a tiny example.")
+    parser = argparse.ArgumentParser(description="Show every step of the memory harness loop on a tiny example.")
     parser.add_argument(
         "--max-loops",
         type=int,
@@ -228,16 +240,16 @@ def show_start(environment, messages, show_system_prompt):
     """Print Step 0: what the environment holds, and what the model is told.
 
     Args:
-        environment (PythonEnvironment): The fresh environment with the context.
+        environment (PythonEnvironment): The fresh environment with the history.
         messages (list of dict): The starting messages (system and user).
         show_system_prompt (bool): Also print the full system message.
 
     Returns:
-        set of str: The variable names that exist at the start (only "context").
+        set of str: The variable names that exist at the start (only "conversation_history").
 
     Example:
         names = show_start(environment, messages, show_system_prompt=False)
-        gives {"context"}
+        gives {"conversation_history"}
     """
     print_big_title("STEP 0: the start")
 
@@ -280,7 +292,10 @@ def show_one_round(
         set of str: The variable names that exist after this round.
 
     Example:
-        names = show_one_round(1, 6, reply, ["print(len(context))"], records, environment, {"context"}, False)
+        names = show_one_round(
+            1, 6, reply, ["print(len(conversation_history))"], records,
+            environment, {"conversation_history"}, False
+        )
     """
     print_big_title(f"STEP {loop_number} of at most {max_loops}")
 
@@ -312,7 +327,7 @@ def show_one_round(
 
 
 def main():
-    """Run the small example and show every step of the Recursive Language Model.
+    """Run the small example and show every step of the memory harness loop.
 
     Args:
         None. Settings come from the terminal (see parse_arguments).
@@ -326,7 +341,7 @@ def main():
             Final answer : Max   (correct)
     """
     arguments = parse_arguments()
-    context = "\n".join(SMALL_CONVERSATION_TURNS)
+    conversation_history = "\n".join(SMALL_CONVERSATION_TURNS)
 
     print("=" * 70)
     print(
@@ -339,13 +354,13 @@ def main():
 
     # Set up: the client, the loop object, a fresh environment and the starting messages.
     groq_client = GroqClient()
-    recursive_model = RecursiveLanguageModel(groq_client, max_loops=arguments.max_loops, show_steps=False)
-    environment = recursive_model.make_environment(context)
-    messages = recursive_model.build_starting_messages(QUESTION, environment)
+    memory_harness = MemoryHarness(groq_client, max_loops=arguments.max_loops, show_steps=False)
+    environment = memory_harness.make_environment(conversation_history)
+    messages = memory_harness.build_starting_messages(QUESTION, environment)
 
     names_seen = show_start(environment, messages, arguments.show_system_prompt)
 
-    # The loop: the same steps as RecursiveLanguageModel.answer(), printed one by one.
+    # The loop: the same steps as MemoryHarness.answer(), printed one by one.
     final_answer = ""
     status = "no_answer"
     loops_used = 0
@@ -358,10 +373,11 @@ def main():
 
         # Step 2: run its code blocks inside the environment.
         code_blocks = find_code_blocks(reply.text)
-        code_block_records = recursive_model.run_code_blocks(code_blocks, environment)
+        code_block_records = memory_harness.run_code_blocks(code_blocks, environment)
 
-        # Step 3: check for a final answer (after the code ran, so FINAL_VAR sees new variables).
-        found, answer_text = find_final_answer(reply.text, environment)
+        # Step 3: check for a final answer (after the code ran, because submit_answer(...)
+        # is normally called inside a code block).
+        found, answer_text = find_submitted_answer(reply.text, environment)
 
         # Step 4: show everything about this round.
         names_seen = show_one_round(
@@ -389,7 +405,7 @@ def main():
     print(f"  Final answer : {final_answer if final_answer else '(none)'}   ({'correct' if is_correct else 'WRONG'})")
     print(f"  Status       : {status}")
     print(f"  Rounds used  : {loops_used} of {arguments.max_loops}")
-    print(f"  Context size : {len(context):,} characters (never sent to the model)")
+    print(f"  History size : {len(conversation_history):,} characters (never sent to the model)")
     groq_client.print_usage_summary()
 
 

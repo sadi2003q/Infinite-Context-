@@ -1,32 +1,40 @@
 """
-The main loop of the Recursive Language Model.
+The main loop of the memory harness.
+
+This loop follows the Recursive Language Model method (Zhang, Kraska, Khattab, MIT):
+the long history stays in a Python environment, and the main model reads it by
+writing code. The names used here are this project's own.
 
 It joins the main model and the Python environment:
 
-    1. The main model gets the question and a SHORT description of the context
-       (never the context itself).
-    2. The model writes Python code inside a ```repl block.
+    1. The main model gets the question and a SHORT description of the history
+       (never the history itself).
+    2. The model writes Python code inside a ```python block.
     3. The harness runs the code in the Python environment and sends back
        the (cut) output.
-    4. Steps 2 and 3 repeat until the model gives its final answer with
-           FINAL(your answer)          -> the answer written directly, or
-           FINAL_VAR(variable_name)    -> the answer stored in a variable.
+    4. Steps 2 and 3 repeat until the model calls submit_answer(...) from its code.
+       It can pass text or a variable:
+           submit_answer("4721")
+           submit_answer(secret_number)
     5. If the model uses up all its loops, it is asked one last time for an answer.
 
 Example of one run (what the model and the harness say to each other):
 
     Harness -> model : Question: what is the secret number?
-                       The variable `context` is a str with 106,876 characters ...
-    Model   -> code  : ```repl
-                       for line in context.split("\\n"):
+                       The variable `conversation_history` is a str with 106,876 characters ...
+    Model   -> code  : ```python
+                       for line in conversation_history.split("\\n"):
                            if "secret" in line:
                                print(line)
                        ```
     Harness -> model : Output of code block 1:
                        Line 1235: The secret number is 4721.
-    Model   -> answer: FINAL(4721)
+    Model   -> code  : ```python
+                       submit_answer(4721)
+                       ```
+    Harness          : answer received: 4721 -> stop
 
-To try it on a small made-up context (uses a few real Groq calls):
+To try it on a small made-up history (uses a few real Groq calls):
 
     python -m harness.recursive_loop \
         --number-of-lines 2000 \
@@ -43,45 +51,49 @@ from tqdm import tqdm
 
 import config
 from harness.groq_client import GroqClient
+from harness.python_environment import ANSWER_FUNCTION_NAME
+from harness.python_environment import HISTORY_VARIABLE_NAME
 from harness.python_environment import PythonEnvironment
 
 
 # ------------------------------------------------------------------
 # The instructions given to the main model
 # ------------------------------------------------------------------
-SYSTEM_PROMPT_TEMPLATE = """You answer a question about a long context that you cannot see directly.
+SYSTEM_PROMPT_TEMPLATE = """You answer a question about a long conversation history that you cannot see directly.
 
-The context is stored in a Python environment as a variable called `context`.
+The history is stored in a Python environment as a variable called `{history_variable_name}`.
 You can read it only by writing Python code. The environment works like this:
-- Write Python code inside a block that starts with ```repl and ends with ```.
+- Write Python code inside a block that starts with ```python and ends with ```.
 - The harness runs every block and shows you what it printed.
 - You see at most {output_max_characters} characters of output per block, so print only what you need:
-  search, slice, count and filter the context instead of printing all of it.
+  search, slice, count and filter the history instead of printing all of it.
 - Variables you create stay available in later blocks.
 - The value of the last line of a block is shown, like in a notebook.
 {function_list_text}
-Work step by step: look at the context's structure first, then search for what the question needs.
+Work step by step: look at the history's structure first, then search for what the question needs.
 Check facts with code before you answer; do not guess.
 
-When you know the answer, write it on its own line, outside any code block, in one of two ways:
-FINAL(your answer here)
-FINAL_VAR(name_of_a_variable_that_holds_the_answer)
+When you know the answer, call {answer_function_name}(...) inside a ```python block.
+You can pass text or a variable, for example:
+{answer_function_name}("Max")
+{answer_function_name}(total_count)
 Keep the final answer short and direct."""
 
 FIRST_USER_MESSAGE_TEMPLATE = """Question: {question}
 
-{context_description}
+{history_description}
 
-Start by writing code to explore the context. Your first reply must contain a ```repl block."""
+Start by writing code to explore the history. Your first reply must contain a ```python block."""
 
 NO_CODE_NO_ANSWER_MESSAGE = (
-    "Your reply had no ```repl code block and no FINAL(...) answer. "
-    "Write code in a ```repl block to keep searching, or give FINAL(your answer)."
+    f"Your reply had no ```python code block and did not call {ANSWER_FUNCTION_NAME}(...). "
+    f"Write code in a ```python block to keep searching, "
+    f"or call {ANSWER_FUNCTION_NAME}(your answer) inside a ```python block."
 )
 
 LAST_CHANCE_MESSAGE = (
-    "You have used all your steps. Do not write more code. "
-    "Reply now with your best answer as FINAL(your answer)."
+    "You have used all your steps. Do not search any more. "
+    f"Reply now with one ```python block that only calls {ANSWER_FUNCTION_NAME}(your best answer)."
 )
 
 
@@ -99,7 +111,7 @@ class CodeBlockRecord:
         was_cut (bool): True if the output was cut.
 
     Example:
-        CodeBlockRecord(code="print(len(context))", output_text="106876",
+        CodeBlockRecord(code="print(len(conversation_history))", output_text="106876",
                         had_error=False, was_cut=False)
     """
 
@@ -123,7 +135,8 @@ class LoopStepRecord:
         seconds_taken (float): Time for the model call plus running the code.
 
     Example:
-        LoopStepRecord(loop_number=1, model_text="```repl\\nprint(context[:200])\\n```",
+        LoopStepRecord(loop_number=1,
+                       model_text="```python\\nprint(conversation_history[:200])\\n```",
                        thinking_characters=0, code_blocks=[...],
                        prompt_tokens=850, completion_tokens=40, seconds_taken=1.3)
     """
@@ -138,15 +151,16 @@ class LoopStepRecord:
 
 
 @dataclass
-class RecursiveRunResult:
-    """The result of answering one question with the Recursive Language Model.
+class HarnessRunResult:
+    """The result of answering one question with the memory harness.
 
     Attributes:
         question (str): The question that was asked.
         final_answer (str): The model's final answer ("" if it gave none).
         status (str): How the run ended. One of:
-            "answered"              - the model gave FINAL(...) within its loops;
-            "answered_after_limit"  - it gave FINAL(...) only when asked after the last loop;
+            "answered"              - the model called submit_answer(...) within its loops;
+            "answered_after_limit"  - it called submit_answer(...) only when asked
+                                      after the last loop;
             "no_answer"             - it never gave a final answer.
         number_of_loops (int): How many rounds were used (not counting the last-chance call).
         number_of_main_calls (int): How many times the main model was called.
@@ -159,8 +173,8 @@ class RecursiveRunResult:
         steps (list of LoopStepRecord): Every round, in order (used for the step-by-step log).
 
     Example:
-        RecursiveRunResult(question="What is the secret number?", final_answer="4721",
-                           status="answered", number_of_loops=2, ...)
+        HarnessRunResult(question="What is the secret number?", final_answer="4721",
+                         status="answered", number_of_loops=2, ...)
     """
 
     question: str
@@ -179,16 +193,16 @@ class RecursiveRunResult:
 # ------------------------------------------------------------------
 # Reading the model's reply
 # ------------------------------------------------------------------
-# A code block starts with ``` followed by "repl" (or "python" / "py"), then a new line,
+# A code block starts with ``` followed by "python" (or "py"), then a new line,
 # and ends at the next ```. The (.*?) part captures the code inside.
-CODE_BLOCK_PATTERN = re.compile(r"```(?:repl|python|py)[ \t]*\n(.*?)```", re.DOTALL)
+CODE_BLOCK_PATTERN = re.compile(r"```(?:python|py)[ \t]*\n(.*?)```", re.DOTALL)
 
 
 def find_code_blocks(model_text):
-    """Find every ```repl code block in the model's reply.
+    """Find every ```python code block in the model's reply.
 
-    Blocks marked ```python or ```py are accepted too, because models sometimes
-    use those words. A block with no language word is not run.
+    Blocks marked ```py are accepted too, because models sometimes use that word.
+    A block with no language word is not run.
 
     Args:
         model_text (str): The model's reply.
@@ -197,8 +211,8 @@ def find_code_blocks(model_text):
         list of str: The code inside each block, in order. Empty if there are none.
 
     Example:
-        find_code_blocks("Let me look.\\n```repl\\nprint(len(context))\\n```")
-        gives ["print(len(context))\\n"]
+        find_code_blocks("Let me look.\\n```python\\nprint(len(conversation_history))\\n```")
+        gives ["print(len(conversation_history))\\n"]
     """
     code_blocks = []
     for match in CODE_BLOCK_PATTERN.finditer(model_text):
@@ -209,7 +223,9 @@ def find_code_blocks(model_text):
 
 
 def remove_code_blocks(model_text):
-    """Remove every ``` block from the reply, so FINAL(...) is only searched in the normal text.
+    """Remove every ``` block from the reply, leaving only the normal text.
+
+    Used to look for a submit_answer(...) the model wrote as plain text by mistake.
 
     Args:
         model_text (str): The model's reply.
@@ -218,7 +234,7 @@ def remove_code_blocks(model_text):
         str: The reply without any fenced blocks.
 
     Example:
-        remove_code_blocks("```repl\\nx = 1\\n```\\nFINAL(1)") gives "\\nFINAL(1)"
+        remove_code_blocks("```python\\nx = 1\\n```\\nsubmit_answer(1)") gives "\\nsubmit_answer(1)"
     """
     return re.sub(r"```.*?```", "", model_text, flags=re.DOTALL)
 
@@ -226,7 +242,7 @@ def remove_code_blocks(model_text):
 def read_text_inside_brackets(text, opening_position):
     """Read the text between an opening bracket and its matching closing bracket.
 
-    Brackets inside the answer are counted, so "FINAL(f(x) = 2)" gives "f(x) = 2".
+    Brackets inside the answer are counted, so "submit_answer(f(x) = 2)" gives "f(x) = 2".
     If the closing bracket is missing, everything after the opening bracket is taken.
 
     Args:
@@ -237,7 +253,7 @@ def read_text_inside_brackets(text, opening_position):
         str: The text inside the brackets, with spaces trimmed at both ends.
 
     Example:
-        read_text_inside_brackets("FINAL(f(x) = 2) done", 5) gives "f(x) = 2"
+        read_text_inside_brackets("submit_answer(f(x) = 2) done", 13) gives "f(x) = 2"
     """
     depth = 0
     for position in range(opening_position, len(text)):
@@ -253,48 +269,55 @@ def read_text_inside_brackets(text, opening_position):
     return text[opening_position + 1:].strip()
 
 
-def find_final_answer(model_text, environment):
-    """Look for FINAL(...) or FINAL_VAR(...) in the normal text of the reply.
+def find_submitted_answer(model_text, environment):
+    """Check whether the model has given its final answer with submit_answer(...).
 
-    Code blocks are ignored. If both appear, the one written last wins.
-    For FINAL_VAR, the variable is read from the Python environment.
+    The normal way: the model called submit_answer(...) inside a ```python block,
+    so the environment already holds the answer.
+
+    A safety net: sometimes a model writes submit_answer(...) as plain text,
+    outside any code block. Then the harness runs that one call itself. If that
+    fails (for example submit_answer(Max) without quotes), the text inside the
+    brackets is taken as the answer.
 
     Args:
-        model_text (str): The model's reply.
-        environment (PythonEnvironment): The environment, used to read FINAL_VAR variables.
+        model_text (str): The model's reply. Its code blocks must already have been run.
+        environment (PythonEnvironment): The environment that holds any submitted answer.
 
     Returns:
         tuple: Two values.
             - found (bool): True if a final answer was given.
-            - answer (str): The answer text ("" if not found). If FINAL_VAR names a
-              variable that does not exist, found is True and the answer explains that.
+            - answer (str): The answer text ("" if not found).
 
     Example:
-        find_final_answer("I found it.\\nFINAL(4721)", environment) gives (True, "4721")
-        find_final_answer("FINAL_VAR(answer)", environment) gives (True, "4721")
-            when the model earlier ran: answer = 4721
+        After the model ran ```python submit_answer(4721) ```:
+            find_submitted_answer(reply_text, environment) gives (True, "4721")
+        If the reply was plain text "I found it. submit_answer(Max)":
+            find_submitted_answer(reply_text, environment) gives (True, "Max")
     """
+    # The normal way: the answer was submitted from a code block.
+    found, answer_text = environment.get_submitted_answer()
+    if found:
+        return True, answer_text
+
+    # The safety net: look for submit_answer(...) written as plain text.
     normal_text = remove_code_blocks(model_text)
-
-    final_position = normal_text.rfind("FINAL(")
-    final_var_position = normal_text.rfind("FINAL_VAR(")
-
-    if final_position == -1 and final_var_position == -1:
+    call_text = ANSWER_FUNCTION_NAME + "("
+    call_position = normal_text.rfind(call_text)
+    if call_position == -1:
         return False, ""
 
-    # FINAL_VAR(...) written last: read the variable.
-    if final_var_position > final_position:
-        opening_position = final_var_position + len("FINAL_VAR")
-        variable_name = read_text_inside_brackets(normal_text, opening_position)
-        variable_name = variable_name.strip("'\" ")
-        found, variable_text = environment.get_variable_as_text(variable_name)
-        if found:
-            return True, variable_text.strip()
-        return True, f"(FINAL_VAR named a variable that does not exist: {variable_name})"
+    opening_position = call_position + len(ANSWER_FUNCTION_NAME)
+    text_inside = read_text_inside_brackets(normal_text, opening_position)
 
-    # FINAL(...) written last: read the text inside.
-    opening_position = final_position + len("FINAL")
-    return True, read_text_inside_brackets(normal_text, opening_position)
+    # Try to run the call, so submit_answer(total_count) still reads the variable.
+    environment.run_code(f"{ANSWER_FUNCTION_NAME}({text_inside})")
+    found, answer_text = environment.get_submitted_answer()
+    if found:
+        return True, answer_text
+
+    # The call did not run (for example plain words without quotes): use the text itself.
+    return True, text_inside.strip("'\" ")
 
 
 def build_code_output_message(code_block_records):
@@ -329,8 +352,8 @@ def build_function_list_text(extra_functions):
         str: One line per function, or "" if there are none.
 
     Example:
-        {"ask_helper": (ask_helper, "ask_helper(text) sends text to a helper model")}
-        gives "- You can also call: ask_helper(text) sends text to a helper model\\n"
+        {"ask_helper": (ask_helper, "ask_helper(question, text) sends text to a helper model")}
+        gives "- You can also call: ask_helper(question, text) sends text to a helper model\\n"
     """
     lines = []
     for function_name in extra_functions:
@@ -342,8 +365,8 @@ def build_function_list_text(extra_functions):
 # ------------------------------------------------------------------
 # The loop
 # ------------------------------------------------------------------
-class RecursiveLanguageModel:
-    """Answers questions about a long context by letting the main model search it with code.
+class MemoryHarness:
+    """Answers questions about a long history by letting the main model search it with code.
 
     One object can answer many questions. Every question gets a fresh Python
     environment, so variables from one question never leak into the next.
@@ -357,24 +380,24 @@ class RecursiveLanguageModel:
 
     Example:
         groq_client = GroqClient()
-        recursive_model = RecursiveLanguageModel(groq_client)
-        result = recursive_model.answer("What is the secret number?", long_text)
+        memory_harness = MemoryHarness(groq_client)
+        result = memory_harness.answer("What is the secret number?", long_text)
         print(result.final_answer, result.status)
     """
 
-    def __init__(self, groq_client, max_loops=config.RLM_MAX_LOOPS, show_steps=True, extra_functions=None):
+    def __init__(self, groq_client, max_loops=config.HARNESS_MAX_LOOPS, show_steps=True, extra_functions=None):
         """Get ready to answer questions.
 
         Args:
             groq_client (GroqClient): A ready client. All main-model calls go through it.
             max_loops (int): The most rounds per question. Must be 1 or more.
-                Default: config.RLM_MAX_LOOPS.
+                Default: config.HARNESS_MAX_LOOPS.
             show_steps (bool): Print one line per round. Default: True.
             extra_functions (dict or None): Extra functions for the model's code, as
                 name -> (function, description). None means no extra functions.
 
         Example:
-            RecursiveLanguageModel(groq_client, max_loops=10, show_steps=False)
+            MemoryHarness(groq_client, max_loops=10, show_steps=False)
         """
         self.groq_client = groq_client
         self.max_loops = max_loops
@@ -406,8 +429,8 @@ class RecursiveLanguageModel:
 
         Args:
             question (str): The question to answer.
-            environment (PythonEnvironment): The environment holding the context,
-                used to describe the context.
+            environment (PythonEnvironment): The environment holding the history,
+                used to describe the history.
 
         Returns:
             list of dict: A system message and a user message.
@@ -416,16 +439,18 @@ class RecursiveLanguageModel:
             The user message looks like:
                 Question: What is the secret number?
 
-                The variable `context` is a str with 106,876 characters.
+                The variable `conversation_history` is a str with 106,876 characters.
                 It starts with: "Line 1: ..."
         """
         system_text = SYSTEM_PROMPT_TEMPLATE.format(
+            history_variable_name=HISTORY_VARIABLE_NAME,
+            answer_function_name=ANSWER_FUNCTION_NAME,
             output_max_characters=environment.output_max_characters,
             function_list_text=build_function_list_text(self.extra_functions),
         )
         user_text = FIRST_USER_MESSAGE_TEMPLATE.format(
             question=question,
-            context_description=environment.describe_context(),
+            history_description=environment.describe_conversation_history(),
         )
         messages = [
             {"role": "system", "content": system_text},
@@ -433,11 +458,11 @@ class RecursiveLanguageModel:
         ]
         return messages
 
-    def make_environment(self, context):
-        """Make a fresh Python environment with the context and the extra functions.
+    def make_environment(self, conversation_history):
+        """Make a fresh Python environment with the history and the extra functions.
 
         Args:
-            context (str, list or dict): The long context for one question.
+            conversation_history (str, list or dict): The long history for one question.
 
         Returns:
             PythonEnvironment: A new environment.
@@ -445,7 +470,7 @@ class RecursiveLanguageModel:
         Example:
             environment = self.make_environment("Line 1: ...\\nLine 2: ...")
         """
-        environment = PythonEnvironment(context)
+        environment = PythonEnvironment(conversation_history)
         for function_name in self.extra_functions:
             function = self.extra_functions[function_name][0]
             environment.add_function(function_name, function)
@@ -478,16 +503,16 @@ class RecursiveLanguageModel:
         return records
 
     # -------------------------------------------------- answering one question
-    def answer(self, question, context):
-        """Answer one question about a long context.
+    def answer(self, question, conversation_history):
+        """Answer one question about a long history.
 
         Args:
             question (str): The question. Must not be empty.
-            context (str, list or dict): The long context. It is never sent to the
-                model directly; the model reads it only through code.
+            conversation_history (str, list or dict): The long history. It is never
+                sent to the model directly; the model reads it only through code.
 
         Returns:
-            RecursiveRunResult: The final answer, how the run ended, and all numbers
+            HarnessRunResult: The final answer, how the run ended, and all numbers
                 and steps of the run.
 
         Raises:
@@ -495,13 +520,13 @@ class RecursiveLanguageModel:
                 The experiment script should save its progress and stop.
 
         Example:
-            result = recursive_model.answer("What is the secret number?", long_text)
-            result.final_answer   ->  "4721"
-            result.status         ->  "answered"
+            result = memory_harness.answer("What is the secret number?", long_text)
+            result.final_answer    ->  "4721"
+            result.status          ->  "answered"
             result.number_of_loops ->  2
         """
         start_time = time.time()
-        environment = self.make_environment(context)
+        environment = self.make_environment(conversation_history)
         messages = self.build_starting_messages(question, environment)
 
         steps = []
@@ -513,7 +538,7 @@ class RecursiveLanguageModel:
         total_completion_tokens = 0
         largest_input_tokens = 0
 
-        # The main loop: the model writes code, the harness runs it, until FINAL(...).
+        # The main loop: the model writes code, the harness runs it, until submit_answer(...).
         for loop_number in range(1, self.max_loops + 1):
             step_start_time = time.time()
 
@@ -526,7 +551,7 @@ class RecursiveLanguageModel:
 
             messages.append({"role": "assistant", "content": reply.text})
 
-            # Step 2: run its code blocks (before reading FINAL, so FINAL_VAR sees new variables).
+            # Step 2: run its code blocks (this is where submit_answer(...) is normally called).
             code_blocks = find_code_blocks(reply.text)
             code_block_records = self.run_code_blocks(code_blocks, environment)
             for record in code_block_records:
@@ -547,7 +572,7 @@ class RecursiveLanguageModel:
             self.print_loop_line(step_record)
 
             # Step 4: stop if the model gave its final answer.
-            found, answer_text = find_final_answer(reply.text, environment)
+            found, answer_text = find_submitted_answer(reply.text, environment)
             if found:
                 final_answer = answer_text
                 status = "answered"
@@ -568,7 +593,7 @@ class RecursiveLanguageModel:
             total_completion_tokens = total_completion_tokens + last_reply.completion_tokens
             largest_input_tokens = max(largest_input_tokens, last_reply.prompt_tokens)
 
-        result = RecursiveRunResult(
+        result = HarnessRunResult(
             question=question,
             final_answer=final_answer,
             status=status,
@@ -588,10 +613,12 @@ class RecursiveLanguageModel:
 
         The last message in messages must be a user message (the outputs of the last
         round); the last-chance request is added to it, so the model sees both.
+        Any code block in the reply is run, so submit_answer(...) inside it works.
 
         Args:
             messages (list of dict): The whole conversation with the model so far.
-            environment (PythonEnvironment): Used to read a FINAL_VAR variable.
+            environment (PythonEnvironment): Where the reply's code runs and the
+                answer is stored.
 
         Returns:
             tuple: Three values.
@@ -601,14 +628,19 @@ class RecursiveLanguageModel:
 
         Example:
             final_answer, status, reply = self.ask_last_chance(messages, environment)
-            gives ("4721", "answered_after_limit", <reply>) if the model replies FINAL(4721)
+            gives ("4721", "answered_after_limit", <reply>) if the model replies with
+            a ```python block holding submit_answer(4721)
         """
         last_message = messages[-1]
         last_message["content"] = last_message["content"] + "\n\n" + LAST_CHANCE_MESSAGE
 
         reply = self.groq_client.ask_main_model(messages)
-        found, answer_text = find_final_answer(reply.text, environment)
 
+        # Run the reply's code, so a submit_answer(...) inside a block is received.
+        code_blocks = find_code_blocks(reply.text)
+        self.run_code_blocks(code_blocks, environment)
+
+        found, answer_text = find_submitted_answer(reply.text, environment)
         if found:
             self.print_step("    [last chance] the model gave a final answer")
             return answer_text, "answered_after_limit", reply
@@ -649,8 +681,8 @@ class RecursiveLanguageModel:
 # ------------------------------------------------------------------
 # A small try-out with real model calls
 # ------------------------------------------------------------------
-def make_needle_context(number_of_lines, needle_line_number, secret_number):
-    """Make a made-up context: many identical filler lines with one hidden sentence.
+def make_needle_history(number_of_lines, needle_line_number, secret_number):
+    """Make a made-up history: many identical filler lines with one hidden sentence.
 
     Args:
         number_of_lines (int): How many lines in total. Must be 1 or more.
@@ -662,7 +694,7 @@ def make_needle_context(number_of_lines, needle_line_number, secret_number):
         str: The lines joined by line breaks.
 
     Example:
-        make_needle_context(3, 2, 4721) gives
+        make_needle_history(3, 2, 4721) gives
             Line 1: the weather was fine and nothing happened.
             Line 2: The secret number is 4721.
             Line 3: the weather was fine and nothing happened.
@@ -684,30 +716,30 @@ def parse_arguments():
 
     Returns:
         argparse.Namespace: The chosen settings.
-            - number_of_lines (int): lines in the made-up context. Default: 2000.
-            - max_loops (int): most rounds. Default: config.RLM_MAX_LOOPS.
+            - number_of_lines (int): lines in the made-up history. Default: 2000.
+            - max_loops (int): most rounds. Default: config.HARNESS_MAX_LOOPS.
 
     Example:
         python -m harness.recursive_loop --number-of-lines 5000 --max-loops 8
     """
-    parser = argparse.ArgumentParser(description="Try the Recursive Language Model loop on a made-up context.")
+    parser = argparse.ArgumentParser(description="Try the memory harness loop on a made-up history.")
     parser.add_argument(
         "--number-of-lines",
         type=int,
         default=2000,
-        help="How many lines the made-up context has (default: 2000).",
+        help="How many lines the made-up history has (default: 2000).",
     )
     parser.add_argument(
         "--max-loops",
         type=int,
-        default=config.RLM_MAX_LOOPS,
-        help=f"The most rounds of code for the question (default: {config.RLM_MAX_LOOPS}).",
+        default=config.HARNESS_MAX_LOOPS,
+        help=f"The most rounds of code for the question (default: {config.HARNESS_MAX_LOOPS}).",
     )
     return parser.parse_args()
 
 
 def main():
-    """Ask the main model to find a hidden number in a made-up context, and show every round.
+    """Ask the main model to find a hidden number in a made-up history, and show every round.
 
     Args:
         None. Settings come from the terminal (see parse_arguments).
@@ -723,13 +755,13 @@ def main():
     arguments = parse_arguments()
     secret_number = 4721
     needle_line_number = max(1, int(arguments.number_of_lines * 0.62))
-    question = "What is the secret number mentioned in the context?"
+    question = "What is the secret number mentioned in the history?"
 
-    context = make_needle_context(arguments.number_of_lines, needle_line_number, secret_number)
+    conversation_history = make_needle_history(arguments.number_of_lines, needle_line_number, secret_number)
 
     print("=" * 70)
     print(
-        f"Recursive Language Model try-out | main {config.MAIN_MODEL_NAME} | "
+        f"Memory harness try-out | main {config.MAIN_MODEL_NAME} | "
         f"{arguments.number_of_lines:,} lines | max {arguments.max_loops} loops"
     )
     print("=" * 70)
@@ -738,8 +770,8 @@ def main():
     print()
 
     groq_client = GroqClient()
-    recursive_model = RecursiveLanguageModel(groq_client, max_loops=arguments.max_loops)
-    result = recursive_model.answer(question, context)
+    memory_harness = MemoryHarness(groq_client, max_loops=arguments.max_loops)
+    result = memory_harness.answer(question, conversation_history)
 
     # Show the code the model wrote in each round, so you can follow its thinking.
     print()
@@ -765,7 +797,7 @@ def main():
     print(f"  Loops used     : {result.number_of_loops} of {arguments.max_loops}")
     print(f"  Code errors    : {result.number_of_code_errors}")
     print(f"  Largest input  : {result.largest_input_tokens:,} tokens")
-    print(f"  Context size   : {len(context):,} characters (never sent to the model)")
+    print(f"  History size   : {len(conversation_history):,} characters (never sent to the model)")
     print(f"  Time           : {result.seconds_taken:.1f} s")
     groq_client.print_usage_summary()
 

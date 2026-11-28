@@ -2,7 +2,7 @@
 Phase 1, Stage 2 result: the "needle in a haystack" test.
 
 One sentence, "The secret number is <number>." (the needle), is hidden inside a
-200,000-word text (the haystack). The Recursive Language Model must find it.
+200,000-word text (the haystack). The memory harness must find it.
 The needle is hidden at several places (near the start, the middle, near the
 end); one test is run per place.
 
@@ -45,12 +45,12 @@ from tqdm import tqdm
 import config
 from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
-from harness.recursive_loop import RecursiveLanguageModel
+from harness.recursive_loop import MemoryHarness
 
 
 RESULTS_FILE_PATH = config.RESULTS_FOLDER / "phase1_stage2_needle_test.json"
 
-QUESTION = "What is the secret number mentioned in the context?"
+QUESTION = "What is the secret number mentioned in the history?"
 
 # Everyday filler sentences. None of them holds the word "secret" or any digit,
 # so the only place a number appears is the needle.
@@ -118,7 +118,7 @@ def make_haystack(word_count, needle_position, secret_number, random_seed):
 
     Returns:
         tuple: Three values.
-            - context (str): The whole text, one numbered line per sentence.
+            - conversation_history (str): The whole text, one numbered line per sentence.
             - needle_line_number (int): The line that holds the needle, counting from 1.
             - number_of_words (int): The real number of words in the text.
 
@@ -145,9 +145,9 @@ def make_haystack(word_count, needle_position, secret_number, random_seed):
         lines.append(f"Line {position}: {sentence}")
         number_of_words = number_of_words + len(sentence.split())
 
-    context = "\n".join(lines)
+    conversation_history = "\n".join(lines)
     needle_line_number = needle_index + 1
-    return context, needle_line_number, number_of_words
+    return conversation_history, needle_line_number, number_of_words
 
 
 def make_secret_numbers(positions, random_seed):
@@ -249,11 +249,11 @@ def save_results(settings, finished_tests):
 # ------------------------------------------------------------------
 # One test
 # ------------------------------------------------------------------
-def run_one_test(recursive_model, position, secret_number, arguments):
+def run_one_test(memory_harness, position, secret_number, arguments):
     """Build the haystack for one needle position, run the model on it, and score it.
 
     Args:
-        recursive_model (RecursiveLanguageModel): The ready loop object.
+        memory_harness (MemoryHarness): The ready loop object.
         position (float): Where the needle is hidden, between 0 and 1.
         secret_number (int): The number in the needle.
         arguments (argparse.Namespace): The terminal settings (word count, seed).
@@ -267,19 +267,19 @@ def run_one_test(recursive_model, position, secret_number, arguments):
         AllKeysUsedUpError: If every Groq key is used up for the main model.
 
     Example:
-        run_one_test(recursive_model, 0.5, 4721, arguments)
+        run_one_test(memory_harness, 0.5, 4721, arguments)
         gives {"position": 0.5, "found": True, "final_answer": "4721", "number_of_loops": 3, ...}
     """
-    context, needle_line_number, number_of_words = make_haystack(
+    conversation_history, needle_line_number, number_of_words = make_haystack(
         arguments.word_count, position, secret_number, arguments.seed
     )
 
     tqdm.write(
         f"  Test at position {position} | needle on line {needle_line_number:,} | "
-        f"{number_of_words:,} words | {len(context):,} characters"
+        f"{number_of_words:,} words | {len(conversation_history):,} characters"
     )
 
-    run_result = recursive_model.answer(QUESTION, context)
+    run_result = memory_harness.answer(QUESTION, conversation_history)
     found = str(secret_number) in run_result.final_answer
 
     # Turn the run's records (dataclasses) into plain dictionaries, so they can be saved as JSON.
@@ -290,7 +290,7 @@ def run_one_test(recursive_model, position, secret_number, arguments):
         "secret_number": secret_number,
         "needle_line_number": needle_line_number,
         "number_of_words": number_of_words,
-        "context_characters": len(context),
+        "context_characters": len(conversation_history),
         "found": found,
         "final_answer": run_result.final_answer,
         "status": run_result.status,
@@ -378,7 +378,7 @@ def parse_arguments():
             - word_count (int): words of filler text. Default: config.NEEDLE_TEST_WORD_COUNT.
             - positions (list of float): where to hide the needle, each between 0 and 1.
               Default: config.NEEDLE_TEST_POSITIONS.
-            - max_loops (int): most rounds per test. Default: config.RLM_MAX_LOOPS.
+            - max_loops (int): most rounds per test. Default: config.HARNESS_MAX_LOOPS.
             - seed (int): random seed for the text and the secret numbers.
               Default: config.RANDOM_SEED.
             - fresh (bool): ignore saved results and run every test again. Default: False.
@@ -404,8 +404,8 @@ def parse_arguments():
     parser.add_argument(
         "--max-loops",
         type=int,
-        default=config.RLM_MAX_LOOPS,
-        help=f"The most rounds of code per test (default: {config.RLM_MAX_LOOPS}).",
+        default=config.HARNESS_MAX_LOOPS,
+        help=f"The most rounds of code per test (default: {config.HARNESS_MAX_LOOPS}).",
     )
     parser.add_argument(
         "--seed",
@@ -461,7 +461,7 @@ def main():
         print(f"  Continuing: {len(finished_tests)} test(s) already done and saved.")
 
     groq_client = GroqClient()
-    recursive_model = RecursiveLanguageModel(
+    memory_harness = MemoryHarness(
         groq_client, max_loops=arguments.max_loops, show_steps=not arguments.quiet
     )
 
@@ -471,7 +471,7 @@ def main():
         for position, secret_number in tqdm(all_tests, desc="Needle tests", unit="test"):
             if (position, secret_number) in finished_keys:
                 continue
-            test_result = run_one_test(recursive_model, position, secret_number, arguments)
+            test_result = run_one_test(memory_harness, position, secret_number, arguments)
             finished_tests.append(test_result)
             save_results(settings, finished_tests)
 
