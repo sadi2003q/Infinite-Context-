@@ -253,7 +253,16 @@ def show_start(environment, messages, show_system_prompt):
     return names_now
 
 
-def show_one_round(loop_number, max_loops, reply, code_blocks, code_block_records, environment, names_seen_before, is_final):
+def show_one_round(
+        loop_number,
+        max_loops,
+        reply,
+        code_blocks,
+        code_block_records,
+        environment,
+        names_seen_before,
+        is_final
+):
     """Print one round: the model's reply, its code, the environment after, and the output sent back.
 
     Args:
