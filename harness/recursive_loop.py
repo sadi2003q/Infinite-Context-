@@ -189,6 +189,8 @@ class HarnessRunResult:
         helper_completion_tokens (int): Total tokens the helper model wrote.
         helper_call_records (list of HelperCallRecord): Every helper call, in order
             (used for the step-by-step log).
+        last_chance_text (str): The main model's reply when it was asked for its answer
+            after the last loop ("" if it answered within its loops).
 
     Example:
         HarnessRunResult(question="What is the secret number?", final_answer="4721",
@@ -212,6 +214,7 @@ class HarnessRunResult:
     helper_prompt_tokens: int = 0
     helper_completion_tokens: int = 0
     helper_call_records: list = field(default_factory=list)
+    last_chance_text: str = ""
 
 
 # ------------------------------------------------------------------
@@ -615,6 +618,10 @@ class MemoryHarness:
             step_start_time = time.time()
             helper_calls_before_round = self.count_helper_calls()
 
+            # Tell the helper which loop is running, so the log can show its calls per loop.
+            if self.helper_model is not None:
+                self.helper_model.set_loop_number(loop_number)
+
             # Step 1: ask the main model.
             reply = self.groq_client.ask_main_model(messages)
             number_of_main_calls = number_of_main_calls + 1
@@ -661,8 +668,12 @@ class MemoryHarness:
             messages.append({"role": "user", "content": next_message})
 
         # All loops used without an answer: ask one last time.
+        last_chance_text = ""
         if status == "no_answer":
+            if self.helper_model is not None:
+                self.helper_model.set_loop_number(self.max_loops + 1)
             final_answer, status, last_reply = self.ask_last_chance(messages, environment)
+            last_chance_text = last_reply.text
             number_of_main_calls = number_of_main_calls + 1
             total_prompt_tokens = total_prompt_tokens + last_reply.prompt_tokens
             total_completion_tokens = total_completion_tokens + last_reply.completion_tokens
@@ -697,6 +708,7 @@ class MemoryHarness:
             helper_prompt_tokens=helper_prompt_tokens,
             helper_completion_tokens=helper_completion_tokens,
             helper_call_records=helper_call_records,
+            last_chance_text=last_chance_text,
         )
         return result
 

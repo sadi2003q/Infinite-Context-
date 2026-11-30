@@ -34,6 +34,9 @@ MEMORY_FOLDER = PROJECT_ROOT_FOLDER / "memory"
 # Saved scores, step-by-step logs and tables.
 RESULTS_FOLDER = PROJECT_ROOT_FOLDER / "results"
 
+# Step-by-step logs, one folder per run inside results/ (used by harness/run_logger.py).
+LOGS_FOLDER = RESULTS_FOLDER / "logs"
+
 # The file that holds the Groq API keys (never committed to GitHub).
 ENV_FILE_PATH = PROJECT_ROOT_FOLDER / ".env"
 

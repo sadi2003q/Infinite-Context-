@@ -86,6 +86,8 @@ class HelperCallRecord:
     Attributes:
         call_number (int): Which ask_helper(...) call this was for the current question,
             counting from 1 (refused calls are counted too).
+        loop_number (int): The main-model loop whose code made this call
+            (max_loops + 1 for the last-chance reply; 0 if called outside the harness).
         question (str): The question the main model asked the helper.
         text_preview (str): The first 200 characters of the text (the full text is not kept).
         text_characters (int): Length of the full text the main model sent.
@@ -103,7 +105,7 @@ class HelperCallRecord:
         seconds_taken (float): Time for this call, including any waiting for limits.
 
     Example:
-        HelperCallRecord(call_number=3, question="Is a dog mentioned? Reply yes or no.",
+        HelperCallRecord(call_number=3, loop_number=2, question="Is a dog mentioned? Reply yes or no.",
                          text_preview="[turn 40 | user] I took Max to the vet ...",
                          text_characters=1800, characters_read=1800, answer="yes",
                          status="answered", prompt_tokens=520, completion_tokens=12,
@@ -111,6 +113,7 @@ class HelperCallRecord:
     """
 
     call_number: int
+    loop_number: int
     question: str
     text_preview: str
     text_characters: int
@@ -141,6 +144,8 @@ class HelperModel:
         number_of_calls (int): Helper calls made to Groq for the current question.
         number_of_refused_calls (int): Calls refused because the limit was reached.
         call_records (list of HelperCallRecord): Every call for the current question.
+        current_loop_number (int): The main-model loop now running, set by the harness
+            with set_loop_number(...), so every call record knows its loop.
 
     Example:
         groq_client = GroqClient()
@@ -180,6 +185,7 @@ class HelperModel:
         self.number_of_calls = 0
         self.number_of_refused_calls = 0
         self.call_records = []
+        self.current_loop_number = 0
 
     # -------------------------------------------------- per question
     def start_new_question(self):
@@ -201,6 +207,26 @@ class HelperModel:
         self.number_of_calls = 0
         self.number_of_refused_calls = 0
         self.call_records = []
+        self.current_loop_number = 0
+
+    def set_loop_number(self, loop_number):
+        """Remember which main-model loop is running, so each call record shows it.
+
+        The harness calls this at the start of every loop. The step-by-step log uses
+        it to show each helper call under the loop whose code made it.
+
+        Args:
+            loop_number (int): The loop now running, counting from 1
+                (max_loops + 1 for the last-chance reply).
+
+        Returns:
+            None.
+
+        Example:
+            helper_model.set_loop_number(2)
+            The next ask_helper(...) call is saved with loop_number 2.
+        """
+        self.current_loop_number = loop_number
 
     def count_tokens(self):
         """Add up the helper tokens used for the current question.
@@ -390,6 +416,7 @@ class HelperModel:
 
         record = HelperCallRecord(
             call_number=self.number_of_attempts,
+            loop_number=self.current_loop_number,
             question=question,
             text_preview=text[:200],
             text_characters=len(text),
