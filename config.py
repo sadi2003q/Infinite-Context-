@@ -153,6 +153,41 @@ HELPER_MAX_TEXT_CHARACTERS = 20_000
 
 
 # ------------------------------------------------------------------
+# Judge model (used by harness/judge_model.py, from Phase 1 Stage 5)
+# ------------------------------------------------------------------
+# The judge model reads the question, the correct answer and the harness's answer,
+# and says "yes" (correct) or "no" (wrong). The plan asks for ONE fixed judge model
+# and ONE fixed set of judge prompts for every method, so scores can be compared.
+# Do not change these after the baseline is measured; if you must, re-judge every
+# saved run with the new judge.
+#
+# gpt-oss-120b is used because:
+#   - it is bigger (more careful) than the helper model,
+#   - it is a different model from the main and helper models, so judging does not
+#     use up their daily key budget (Groq counts daily limits per model).
+JUDGE_MODEL_NAME = "openai/gpt-oss-120b"
+JUDGE_MODEL_TEMPERATURE = 0.0
+
+# gpt-oss models think before answering, and the thinking counts toward this limit.
+# 1024 leaves room for short thinking plus the one-word verdict.
+JUDGE_MODEL_MAX_OUTPUT_TOKENS = 1024
+
+# "low" keeps the judge's thinking short: judging yes/no does not need long thinking.
+JUDGE_MODEL_EXTRA_SETTINGS = {"reasoning_effort": "low"}
+
+
+# ------------------------------------------------------------------
+# Stage 5: scoring run on a sample of development questions
+# (experiments/phase1_stage5_scoring_run.py)
+# ------------------------------------------------------------------
+# How many development questions the Stage 5 result uses.
+STAGE5_NUMBER_OF_QUESTIONS = 50
+
+# Which benchmark the Stage 5 result uses by default.
+STAGE5_DEFAULT_BENCHMARK = "longmemeval_s"
+
+
+# ------------------------------------------------------------------
 # Stage 2 test: needle in a haystack (experiments/phase1_stage2_needle_test.py)
 # ------------------------------------------------------------------
 # How many words of filler text (the "haystack") hide the secret sentence (the "needle").

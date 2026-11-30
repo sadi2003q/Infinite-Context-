@@ -32,6 +32,7 @@ measured against it and kept only if it helps.
 |---|---|---|
 | Main model | Qwen 27B | Groq |
 | Helper model | gpt-oss-20b | Groq |
+| Judge model (scores answers: correct or wrong) | gpt-oss-120b, with the official LongMemEval judge prompts | Groq |
 
 ## Folder structure
 
@@ -106,6 +107,18 @@ To see every argument of a script and what it does:
 
 ```bash
 python -m experiments.phase1_baseline --help
+```
+
+### Scoring run with resume (Phase 1, Stage 5)
+
+Answers 50 development questions, judges each answer, and records six measurements
+(accuracy, time, tokens, calls, failures by type, input size). Every finished question is
+saved at once, so if the run stops (Ctrl+C, keys used up), the same command continues it:
+
+```bash
+python -m experiments.phase1_stage5_scoring_run \
+    --benchmark longmemeval_s \
+    --questions 50
 ```
 
 To print the current default settings:
