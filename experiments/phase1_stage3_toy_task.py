@@ -4,13 +4,15 @@ Phase 1, Stage 3 test: a toy task that needs the helper model to read many piece
 The task:
     A made-up chat history of 50 sessions between a user and an assistant.
     In some sessions the user talks about their pet dog, but NEVER uses the word
-    "dog": they say "Max", "my puppy", "the vet says he ...".
+    "dog". Some lines name him ("Max", "my puppy"); others name him not at all
+    ("he wagged his tail at the vet", "my little guy fetched the ball").
     In two other sessions the user talks about eating a hot dog.
 
     Question: "In how many different sessions does the user talk about their own pet dog?"
 
 Why this needs the helper model:
     - A plain word search for "dog" finds only the 2 hot-dog sessions: wrong.
+    - A clever search for "Max" or "puppy" misses the lines that do not name him: wrong.
     - The history is too long for the main model to read through its small outputs.
     - So the main model's code must send pieces of the history to
       ask_helper(question, text) and add up the answers.
@@ -60,20 +62,29 @@ QUESTION = (
 DOG_INTRODUCTION_LINE = "Big news: I adopted a little puppy from the shelter and named him Max."
 
 # Later sessions about the dog. None of them uses the word "dog".
-DOG_LINES = [
+# These lines name him ("Max" or "my puppy"), so a clever word search can find them.
+DOG_LINES_WITH_NAME = [
     "Took Max for a long walk by the lake this morning.",
     "Max chewed my phone charger again, so annoying.",
     "Max finally learned to sit when I tell him to!",
     "Bought a new leash and a red collar for Max today.",
-    "The vet says Max needs his next vaccine in March.",
     "My puppy barked at the delivery man for ten minutes straight.",
-    "Max slept on my bed the whole night, he is getting so big.",
     "Gave Max a bath and the whole bathroom got wet.",
-    "I am taking my puppy to obedience class on Saturdays now.",
-    "Max stole one of my socks and ran around the house with it.",
-    "My little guy Max is scared of thunder, he hid under the table.",
-    "Max met another puppy at the park and they played for an hour.",
 ]
+
+# These lines use neither "Max" nor "puppy". Only reading for meaning
+# (barking, wagging, fetching, walking him) shows they are about the dog.
+DOG_LINES_WITHOUT_NAME = [
+    "Took him to the vet for his shots, and he wagged his tail the whole time.",
+    "My little guy fetched the ball forty times at the park today.",
+    "He barked at the thunder all night, I barely slept.",
+    "Walked the little guy twice today, he sniffed every single lamp post.",
+    "Had to buy a bigger bag of kibble, he eats so much now.",
+    "He dug a hole in the garden and came back covered in mud, tail wagging.",
+]
+
+# Change this number whenever the toy history changes, so old saved runs are not reused.
+TOY_HISTORY_VERSION = 2
 
 # Sessions that contain the word "dog" but are NOT about a pet: the word-search trap.
 HOT_DOG_LINES = [
@@ -220,9 +231,18 @@ def build_toy_history(number_of_sessions, turns_per_session, seed):
     random_generator = random.Random(seed)
     dog_sessions, hot_dog_sessions = choose_special_sessions(number_of_sessions, random_generator)
 
-    # The dog lines in a random order; the first dog session gets the introduction.
-    dog_lines_in_order = list(DOG_LINES)
-    random_generator.shuffle(dog_lines_in_order)
+    # The first dog session gets the introduction. The later ones take turns:
+    # a line with his name, then a line without it, and so on. So about half of
+    # the dog sessions can only be found by reading for meaning.
+    lines_with_name = list(DOG_LINES_WITH_NAME)
+    lines_without_name = list(DOG_LINES_WITHOUT_NAME)
+    random_generator.shuffle(lines_with_name)
+    random_generator.shuffle(lines_without_name)
+
+    dog_lines_in_order = []
+    for line_number in range(len(lines_with_name)):
+        dog_lines_in_order.append(lines_with_name[line_number])
+        dog_lines_in_order.append(lines_without_name[line_number])
 
     first_date = date(2026, 1, 1)
     sessions = []
@@ -254,23 +274,27 @@ def build_toy_history(number_of_sessions, turns_per_session, seed):
     return conversation_history, dog_sessions, hot_dog_sessions
 
 
-def count_sessions_with_word(conversation_history, word):
-    """Count the sessions that contain a word: what a plain word search would answer.
+def count_sessions_with_words(conversation_history, words):
+    """Count the sessions that contain at least one of some words: what a word search would answer.
 
     Args:
         conversation_history (str): The whole history, sessions separated by blank lines.
-        word (str): The word to look for (upper and lower case are treated the same).
+        words (list of str): The words to look for (upper and lower case are treated the same).
 
     Returns:
-        int: How many sessions contain the word.
+        int: How many sessions contain at least one of the words.
 
     Example:
-        count_sessions_with_word(history, "dog")  ->  2   (only the hot-dog sessions)
+        count_sessions_with_words(history, ["dog"])           ->  2   (only the hot-dog sessions)
+        count_sessions_with_words(history, ["max", "puppy"])  ->  5   (misses the unnamed lines)
     """
     number_found = 0
     for session_text in conversation_history.split("\n\n"):
-        if word.lower() in session_text.lower():
-            number_found = number_found + 1
+        session_lower = session_text.lower()
+        for word in words:
+            if word.lower() in session_lower:
+                number_found = number_found + 1
+                break
     return number_found
 
 
@@ -323,11 +347,12 @@ def make_settings(arguments):
         dict: The models, the history size, the seed and the limits.
 
     Example:
-        {"main_model": "qwen/qwen3.8-27b", "helper_model": "openai/gpt-oss-20b",
+        {"toy_history_version": 2, "main_model": "qwen/qwen3.8-27b", "helper_model": "openai/gpt-oss-20b",
          "number_of_sessions": 50, "turns_per_session": 8, "seed": 42,
          "max_loops": 20, "helper_max_calls": 40, "use_helper": True}
     """
     settings = {
+        "toy_history_version": TOY_HISTORY_VERSION,
         "main_model": config.MAIN_MODEL_NAME,
         "helper_model": config.HELPER_MODEL_NAME,
         "number_of_sessions": arguments.number_of_sessions,
@@ -484,7 +509,8 @@ def print_task_description(conversation_history, dog_sessions, hot_dog_sessions,
             History       : 50 sessions | 50,412 characters (about 12,603 tokens)
             True answer   : 9 sessions (3, 8, 15, ...)
     """
-    word_search_count = count_sessions_with_word(conversation_history, "dog")
+    word_search_count = count_sessions_with_words(conversation_history, ["dog"])
+    name_search_count = count_sessions_with_words(conversation_history, ["max", "puppy"])
     session_list_text = ", ".join(str(number) for number in dog_sessions)
     hot_dog_list_text = ", ".join(str(number) for number in hot_dog_sessions)
 
@@ -497,6 +523,10 @@ def print_task_description(conversation_history, dog_sessions, hot_dog_sessions,
     print(
         f"  Word search   : sessions containing \"dog\" = {word_search_count} "
         f"(only the hot-dog sessions {hot_dog_list_text}) -> a plain word search is wrong"
+    )
+    print(
+        f"  Name search   : sessions containing \"Max\" or \"puppy\" = {name_search_count} "
+        f"-> a clever word search is also wrong"
     )
     print()
 
