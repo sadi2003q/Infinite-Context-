@@ -8,7 +8,8 @@ It runs four steps:
     4. Test the key-switching logic with FAKE limit messages (no real calls, no keys wasted):
          - reading the limit kind and the waiting time from Groq's messages
          - a daily limit       -> "switched to key 2 of 29"
-         - a per-minute limit  -> waits a moment and keeps the same key
+         - a per-minute limit  -> moves to the next free key (rotate mode)
+                                  or waits on the same key (wait mode)
          - every key used up   -> the clean stop message
 
 Run from the project folder:
@@ -364,26 +365,56 @@ def test_daily_limit_switch():
 
 
 def test_per_minute_wait():
-    """Check that a fake per-minute limit waits and keeps the same key.
+    """Check what a fake per-minute limit does, for the mode set in config.py.
 
-    It really waits about 2.5 seconds (the 1.5 s in the fake message plus
-    config.EXTRA_WAIT_SECONDS). No real calls are made.
+    - "rotate" (config.PER_MINUTE_LIMIT_ACTION): the first key starts cooling down and
+      the client moves to the second key at once, without waiting.
+    - "wait": the client waits about 2.5 seconds (the 1.5 s in the fake message plus
+      config.EXTRA_WAIT_SECONDS) and keeps the same key.
+    No real calls are made.
 
     Args:
         None.
 
     Returns:
-        bool: True if the key did not change and one wait was counted.
+        bool: True if the client did what the chosen mode says. In "rotate" mode with
+            fewer than 2 keys, the test is skipped and counts as passed.
+
+    Example:
+        "rotate" mode prints:
+            Per-minute limit (rotate) -> moved from key 1 of 33 to key 2 of 33 without waiting: PASS
     """
     groq_client = GroqClient(show_messages=True)
     model_name = config.HELPER_MODEL_NAME
-
     position_before = groq_client.get_current_key_position(model_name)
+
+    # "rotate": expect a switch to the next key, with no waiting.
+    if config.PER_MINUTE_LIMIT_ACTION == "rotate":
+        if groq_client.number_of_keys < 2:
+            print("  Skipped: rotating needs at least 2 keys.")
+            return True
+
+        groq_client.handle_limit_error(model_name, FAKE_PER_MINUTE_LIMIT_MESSAGE, None, 0)
+        position_after = groq_client.current_key_position_per_model[model_name]
+        first_key_is_cooling = position_before in groq_client.cooling_until_per_model[model_name]
+
+        rotated_correctly = (
+            position_after == position_before + 1
+            and first_key_is_cooling
+            and groq_client.total_seconds_waited == 0
+        )
+        print(
+            f"  Per-minute limit (rotate) -> moved from {groq_client.key_label(position_before)} "
+            f"to {groq_client.key_label(position_after)} without waiting: {pass_or_fail(rotated_correctly)}"
+        )
+        return rotated_correctly
+
+    # "wait": expect a short wait on the same key.
     waits_on_this_key = groq_client.handle_limit_error(model_name, FAKE_PER_MINUTE_LIMIT_MESSAGE, None, 0)
     position_after = groq_client.current_key_position_per_model[model_name]
 
     kept_same_key = position_before == position_after and waits_on_this_key == 1
-    print(f"  Per-minute limit -> stayed on {groq_client.key_label(position_after)}: "
+    print(f"  Per-minute limit (wait) -> stayed on {groq_client.key_label(position_after)}: "
           f"{pass_or_fail(kept_same_key)}")
     return kept_same_key
 
@@ -472,7 +503,7 @@ def main():
     used_up_ok = test_all_keys_used_up()
     results.append(("Read limit messages", reading_ok, ""))
     results.append(("Daily limit switches key", daily_ok, ""))
-    results.append(("Per-minute limit waits", per_minute_ok, ""))
+    results.append((f"Per-minute limit ({config.PER_MINUTE_LIMIT_ACTION})", per_minute_ok, ""))
     results.append(("All keys used up stops", used_up_ok, ""))
 
     # Summary.

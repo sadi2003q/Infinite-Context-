@@ -10,8 +10,12 @@ What it does:
 - Handles Groq's limits by itself:
     * DAILY limit (tokens or requests per day): this key is used up for today
       for this model, so it switches to the next key and carries on.
-    * PER-MINUTE limit (tokens or requests per minute): it waits the time Groq
-      asks for, then tries the SAME key again (no key is wasted).
+    * PER-MINUTE limit (tokens or requests per minute): with
+      config.PER_MINUTE_LIMIT_ACTION = "rotate" (the default), this key "cools down"
+      for the time Groq asks for, and the call moves at once to the next key that is
+      free. The key is used again once its wait is over. It only waits when EVERY key
+      is cooling down. With "wait", it waits on the same key instead.
+      A per-minute limit never uses up a key: it is free again after the wait.
     * Every key used up for a model: it raises AllKeysUsedUpError. The
       experiment script catches it, saves its progress and stops cleanly.
 - Retries short network or server errors a few times before giving up.
@@ -366,6 +370,11 @@ class GroqClient:
             (counting from 0) of the key it uses now.
         used_up_key_positions_per_model (dict): Model name mapped to the set of key
             positions used up today for that model.
+        cooling_until_per_model (dict): Model name mapped to a dict of key position ->
+            the time (from time.time()) when that key is free again after a
+            per-minute limit. Keys not in the dict are free.
+        per_minute_hits_per_model (dict): Model name mapped to a dict of key position ->
+            how many per-minute limits in a row that key has hit.
         usage_per_role (dict): "main" or "helper" mapped to its counters (calls,
             prompt_tokens, completion_tokens, seconds).
         number_of_key_switches (int): How many times a key was switched in this run.
@@ -399,6 +408,11 @@ class GroqClient:
         # Key positions start at 0 inside the code (position 0 = the first key).
         self.current_key_position_per_model = {}
         self.used_up_key_positions_per_model = {}
+
+        # For each model: when each cooling key is free again, and how many
+        # per-minute limits in a row each key has hit.
+        self.cooling_until_per_model = {}
+        self.per_minute_hits_per_model = {}
 
         # One Groq connection object per key, made only when first needed.
         self.connection_per_key_position = {}
@@ -477,6 +491,8 @@ class GroqClient:
         if model_name not in self.current_key_position_per_model:
             self.current_key_position_per_model[model_name] = 0
             self.used_up_key_positions_per_model[model_name] = set()
+            self.cooling_until_per_model[model_name] = {}
+            self.per_minute_hits_per_model[model_name] = {}
         return self.current_key_position_per_model[model_name]
 
     def wait(self, seconds, reason):
@@ -534,16 +550,165 @@ class GroqClient:
             f"Progress saved; rerun tomorrow to continue."
         )
 
+    # -------------------------------------------------- cooling keys (per-minute limits)
+    def switch_to_key(self, model_name, new_position, reason):
+        """Move a model to another key, count the switch and print one line.
+
+        Nothing happens if the model already uses that key.
+
+        Args:
+            model_name (str): The Groq model name. get_current_key_position must have
+                been called for it before.
+            new_position (int): The key position to use from now on, counting from 0.
+            reason (str): Why the switch happens, shown before "switched to ...".
+
+        Returns:
+            None.
+
+        Example:
+            self.switch_to_key("qwen/qwen3.8-27b", 1, "key 1 of 33 hit the per-minute limit (free again in 25 s)")
+            prints:  [keys] key 1 of 33 hit the per-minute limit (free again in 25 s); switched to key 2 of 33
+        """
+        old_position = self.current_key_position_per_model[model_name]
+        if new_position == old_position:
+            return
+        self.current_key_position_per_model[model_name] = new_position
+        self.number_of_key_switches = self.number_of_key_switches + 1
+        self.print_message(f"    [keys] {reason}; switched to {self.key_label(new_position)}")
+
+    def find_free_key_position(self, model_name):
+        """Find the next key that is neither used up nor cooling down for this model.
+
+        It looks at the keys AFTER the current one first and goes round to the start,
+        so the keys take turns and the key that just hit a limit is tried last.
+
+        Args:
+            model_name (str): The Groq model name. get_current_key_position must have
+                been called for it before.
+
+        Returns:
+            int or None: The position of a free key, or None if every key that is not
+                used up is still cooling down.
+
+        Example:
+            With 3 keys, the current key 1 cooling and key 2 free:
+            find_free_key_position(model_name)  ->  1   (position 1 = key 2)
+        """
+        current_position = self.current_key_position_per_model[model_name]
+        used_up_positions = self.used_up_key_positions_per_model[model_name]
+        cooling_until = self.cooling_until_per_model[model_name]
+        now = time.time()
+
+        for step in range(1, self.number_of_keys + 1):
+            candidate_position = (current_position + step) % self.number_of_keys
+            if candidate_position in used_up_positions:
+                continue
+            free_again_at = cooling_until.get(candidate_position, 0.0)
+            if free_again_at <= now:
+                return candidate_position
+        return None
+
+    def find_soonest_free_key_position(self, model_name):
+        """Among the keys that are not used up, find the one whose cooling ends first.
+
+        Args:
+            model_name (str): The Groq model name. get_current_key_position must have
+                been called for it before.
+
+        Returns:
+            int or None: The key position, or None if every key is used up for today.
+
+        Example:
+            Key 1 free again in 20 s, key 2 in 5 s  ->  1   (position 1 = key 2)
+        """
+        used_up_positions = self.used_up_key_positions_per_model[model_name]
+        cooling_until = self.cooling_until_per_model[model_name]
+
+        soonest_position = None
+        soonest_time = None
+        for key_position in range(self.number_of_keys):
+            if key_position in used_up_positions:
+                continue
+            free_again_at = cooling_until.get(key_position, 0.0)
+            if soonest_time is None or free_again_at < soonest_time:
+                soonest_position = key_position
+                soonest_time = free_again_at
+        return soonest_position
+
+    def make_sure_current_key_is_ready(self, model_name, reason=None):
+        """Before a call: if the current key is cooling down, move to a free key, or wait.
+
+        Steps:
+            1. The current key is free: nothing to do.
+            2. Another key is free: switch to it at once (no waiting).
+            3. Every key is cooling down: wait until the first one is free, then use it.
+        With config.PER_MINUTE_LIMIT_ACTION = "wait", keys never cool down, so this
+        does nothing.
+
+        Args:
+            model_name (str): The Groq model name. get_current_key_position must have
+                been called for it before.
+            reason (str or None): What to print before "switched to ...". None prints
+                "<current key> is cooling down".
+
+        Returns:
+            None. The model's current key may change.
+
+        Raises:
+            AllKeysUsedUpError: If every key is used up for this model.
+
+        Example:
+            Key 1 is cooling for 20 more seconds and key 2 is free:
+            self.make_sure_current_key_is_ready(model_name) switches to key 2 at once.
+        """
+        current_position = self.current_key_position_per_model[model_name]
+        used_up_positions = self.used_up_key_positions_per_model[model_name]
+        cooling_until = self.cooling_until_per_model[model_name]
+
+        if reason is None:
+            reason = f"{self.key_label(current_position)} is cooling down"
+
+        # Step 1: the current key is free.
+        current_is_free = cooling_until.get(current_position, 0.0) <= time.time()
+        if current_is_free and current_position not in used_up_positions:
+            return
+
+        # Step 2: another key is free right now.
+        free_position = self.find_free_key_position(model_name)
+        if free_position is not None:
+            self.switch_to_key(model_name, free_position, reason)
+            return
+
+        # Step 3: every key is cooling down; wait for the first one to be free.
+        soonest_position = self.find_soonest_free_key_position(model_name)
+        if soonest_position is None:
+            raise AllKeysUsedUpError(
+                f"All {self.number_of_keys} API keys have run out for today. "
+                f"Progress saved; rerun tomorrow to continue."
+            )
+        seconds_left = cooling_until.get(soonest_position, 0.0) - time.time()
+        if seconds_left > 0:
+            self.wait(
+                seconds_left,
+                f"all keys are cooling down for {model_name}; "
+                f"{self.key_label(soonest_position)} is free first",
+            )
+        self.switch_to_key(model_name, soonest_position, reason)
+
     def handle_limit_error(self, model_name, error_text, retry_after_seconds, waits_on_this_key):
-        """Decide what to do after a limit error: wait on the same key, or switch keys.
+        """Decide what to do after a limit error: switch keys, or wait.
 
         Rules:
-            - Daily limit: switch to the next key.
-            - Per-minute or unknown limit: wait the time Groq asks for (from the
+            - Daily limit: the key is used up for today; switch to the next key.
+            - Per-minute or unknown limit: the wait is the time Groq asks for (from the
               message, else the retry-after header, else
               config.DEFAULT_PER_MINUTE_WAIT_SECONDS), plus config.EXTRA_WAIT_SECONDS.
-            - If the same key has already waited config.MAX_PER_MINUTE_RETRIES_PER_KEY
-              times, switch instead of waiting again.
+                * "rotate" (config.PER_MINUTE_LIMIT_ACTION): the key cools down for that
+                  time, and the call moves at once to a free key. It waits only when
+                  every key is cooling down.
+                * "wait": wait on the same key, then try it again.
+            - A key that hits config.MAX_PER_MINUTE_RETRIES_PER_KEY per-minute limits in
+              a row (and one more) is treated as used up, in both modes.
         It is kept as its own function so check_groq_models.py can test it with fake
         messages, without any real calls.
 
@@ -552,29 +717,29 @@ class GroqClient:
                 been called for it before.
             error_text (str): The text of the limit error.
             retry_after_seconds (float or None): The retry-after header value, if any.
-            waits_on_this_key (int): How many times the current key has already
-                waited during this call. Must be 0 or more.
+            waits_on_this_key (int): "wait" mode only: how many times the current key
+                has already waited during this call. Must be 0 or more.
 
         Returns:
-            int: The new number of waits on the current key: one more after a wait,
-                or 0 after a switch.
+            int: "wait" mode: the new number of waits on the current key (one more
+                after a wait, 0 after a switch). "rotate" mode: always 0.
 
         Raises:
             AllKeysUsedUpError: If a switch is needed and no free key is left.
+
+        Example:
+            "rotate" mode, key 1 gets "Please try again in 25s" on a per-minute limit:
+            key 1 cools down for 26 s and the next call uses key 2 at once.
         """
         limit_kind = read_limit_kind(error_text)
+        key_position = self.current_key_position_per_model[model_name]
 
         # Daily limit: this key is done for today for this model.
         if limit_kind == "daily":
             self.mark_key_used_up_and_switch(model_name, "hit its daily limit")
             return 0
 
-        # Per-minute (or unknown) limit: wait, unless this key has waited too often already.
-        if waits_on_this_key >= config.MAX_PER_MINUTE_RETRIES_PER_KEY:
-            self.mark_key_used_up_and_switch(model_name, "kept hitting its limit")
-            return 0
-
-        # Wait the time Groq asks for (from the message, or the header, or our default).
+        # The wait Groq asks for (from the message, or the header, or our default).
         wait_seconds = read_wait_seconds(error_text)
         if wait_seconds is None:
             wait_seconds = retry_after_seconds
@@ -582,7 +747,28 @@ class GroqClient:
             wait_seconds = config.DEFAULT_PER_MINUTE_WAIT_SECONDS
         wait_seconds = wait_seconds + config.EXTRA_WAIT_SECONDS
 
-        key_position = self.current_key_position_per_model[model_name]
+        # "rotate": let this key cool down and move to a free key straight away.
+        if config.PER_MINUTE_LIMIT_ACTION == "rotate":
+            hits_per_key = self.per_minute_hits_per_model[model_name]
+            hits_per_key[key_position] = hits_per_key.get(key_position, 0) + 1
+
+            # A key that keeps hitting its limit is treated as used up for today.
+            if hits_per_key[key_position] > config.MAX_PER_MINUTE_RETRIES_PER_KEY:
+                self.mark_key_used_up_and_switch(model_name, "kept hitting its limit")
+                return 0
+
+            self.cooling_until_per_model[model_name][key_position] = time.time() + wait_seconds
+            self.make_sure_current_key_is_ready(
+                model_name,
+                f"{self.key_label(key_position)} hit the per-minute limit (free again in {wait_seconds:.0f} s)",
+            )
+            return 0
+
+        # "wait": wait on the same key, unless it has waited too often already.
+        if waits_on_this_key >= config.MAX_PER_MINUTE_RETRIES_PER_KEY:
+            self.mark_key_used_up_and_switch(model_name, "kept hitting its limit")
+            return 0
+
         self.wait(wait_seconds, f"{self.key_label(key_position)} hit the per-minute limit")
         return waits_on_this_key + 1
 
@@ -636,8 +822,9 @@ class GroqClient:
     def ask(self, messages, model_name, role, temperature, max_output_tokens, extra_settings):
         """Send messages to one model and return its reply.
 
-        It keeps trying until there is an answer: it waits on per-minute limits,
-        switches keys on daily limits or refused keys, and retries network or server
+        It keeps trying until there is an answer: on per-minute limits it moves to a
+        free key (or waits, see config.PER_MINUTE_LIMIT_ACTION), it switches keys on
+        daily limits or refused keys, and it retries network or server
         errors with a growing wait (5 s, 10 s, 20 s, from
         config.NETWORK_ERROR_FIRST_WAIT_SECONDS).
 
@@ -670,7 +857,10 @@ class GroqClient:
 
         # Keep trying until we get an answer or a stop condition is reached.
         while True:
-            key_position = self.get_current_key_position(model_name)
+            # Use a key that is not cooling down (moves to a free key, or waits if all are cooling).
+            self.get_current_key_position(model_name)
+            self.make_sure_current_key_is_ready(model_name)
+            key_position = self.current_key_position_per_model[model_name]
             connection = self.get_connection(key_position)
 
             try:
@@ -713,7 +903,10 @@ class GroqClient:
                     ) from error
                 raise
 
-            # Success: read the answer and the token counts.
+            # Success: this key's run of per-minute limits is over.
+            self.per_minute_hits_per_model[model_name][key_position] = 0
+
+            # Read the answer and the token counts.
             raw_text = response.choices[0].message.content
             answer_text, thinking_text = split_thinking_from_answer(raw_text)
 

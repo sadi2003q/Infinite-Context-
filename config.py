@@ -92,9 +92,18 @@ DEFAULT_PER_MINUTE_WAIT_SECONDS = 20
 # A small extra wait added on top of Groq's suggested wait, to be safe.
 EXTRA_WAIT_SECONDS = 1
 
-# How many times we wait and retry the SAME key on a per-minute limit
-# before we treat that key as used up and switch to the next key.
+# How many per-minute limits in a row one key may hit before we treat it
+# as used up for today and stop using it.
 MAX_PER_MINUTE_RETRIES_PER_KEY = 5
+
+# What to do when a key hits a PER-MINUTE limit:
+#   "rotate" - switch at once to the next key that is free right now, and come back to
+#              this key when its wait is over. We only wait when EVERY key is cooling down.
+#              This is fast when the keys come from different Groq accounts, because
+#              Groq counts limits per account.
+#   "wait"   - wait on the same key for the time Groq asks for, then try it again.
+#              Use this if all keys belong to ONE Groq account (switching would not help).
+PER_MINUTE_LIMIT_ACTION = "rotate"
 
 # How many times we retry after a short network or server error
 # (not a limit error) before stopping the run.
