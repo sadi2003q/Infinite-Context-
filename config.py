@@ -126,6 +126,21 @@ HARNESS_MAX_LOOPS = 20
 
 
 # ------------------------------------------------------------------
+# Helper model calls (used by harness/helper_model.py)
+# ------------------------------------------------------------------
+# The most helper-model calls the main model's code may make for ONE question.
+# After this, ask_helper(...) makes no Groq call and tells the main model to answer.
+# This protects the Groq keys: a loop over thousands of turns cannot use them all up.
+# It may be changed in Stage 6, once we know how many calls fit in the daily key budget.
+HELPER_MAX_CALLS_PER_QUESTION = 40
+
+# The most characters of text the helper model reads in one call (about 5,000 tokens).
+# Longer text is cut, and the answer tells the main model to send smaller pieces.
+# Kept well below Groq's per-minute token limit for the helper model.
+HELPER_MAX_TEXT_CHARACTERS = 20_000
+
+
+# ------------------------------------------------------------------
 # Stage 2 test: needle in a haystack (experiments/phase1_stage2_needle_test.py)
 # ------------------------------------------------------------------
 # How many words of filler text (the "haystack") hide the secret sentence (the "needle").

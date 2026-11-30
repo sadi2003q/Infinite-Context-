@@ -51,6 +51,7 @@ from dataclasses import dataclass
 import traceback
 
 import config
+from harness.groq_client import AllKeysUsedUpError
 
 
 # The name used for the model's code in error messages and tracebacks.
@@ -142,6 +143,51 @@ def time_limit_is_supported():
         time_limit_is_supported() gives True on a Mac or on Ubuntu.
     """
     return hasattr(signal, "SIGALRM")
+
+
+def pause_time_limit():
+    """Pause the time limit of the running code, and return the seconds that were left.
+
+    Used by ask_helper(...): waiting for the helper model (and for Groq limits) is
+    not the main model's code being slow, so that time should not count.
+    Call resume_time_limit(...) with the returned value when the wait is over.
+
+    Args:
+        None.
+
+    Returns:
+        int: The whole seconds that were left on the time limit. 0 if no time limit
+            was running (for example when ask_helper is called outside the environment)
+            or the alarm signal does not exist on this machine.
+
+    Example:
+        remaining_seconds = pause_time_limit()     # for example 52
+        reply = groq_client.ask_helper_model(messages)
+        resume_time_limit(remaining_seconds)       # the limit goes on with 52 s left
+    """
+    if not time_limit_is_supported():
+        return 0
+    remaining_seconds = signal.alarm(0)
+    return remaining_seconds
+
+
+def resume_time_limit(remaining_seconds):
+    """Start the time limit again with the seconds that were left when it was paused.
+
+    Args:
+        remaining_seconds (int): The value returned by pause_time_limit(). If it is 0,
+            nothing is started (no time limit was running before the pause).
+
+    Returns:
+        None.
+
+    Example:
+        resume_time_limit(52)   # the running code may now take 52 more seconds
+    """
+    if not time_limit_is_supported():
+        return
+    if remaining_seconds > 0:
+        signal.alarm(remaining_seconds)
 
 
 # ------------------------------------------------------------------
@@ -454,6 +500,8 @@ class PythonEnvironment:
 
         Raises:
             KeyboardInterrupt: If you press Ctrl+C while the code runs.
+            AllKeysUsedUpError: If every Groq key runs out during a helper call made
+                by the code. The run must save its progress and stop.
 
         Example:
             environment.run_code("x = 5\\nx + 1").output_text gives "6\\n"
@@ -495,6 +543,12 @@ class PythonEnvironment:
 
             except KeyboardInterrupt:
                 # Ctrl+C from you must still stop the whole program.
+                raise
+
+            except AllKeysUsedUpError:
+                # Every Groq key ran out during a helper call inside the model's code.
+                # The whole run must stop and save its progress, so this is not
+                # turned into an error message for the model.
                 raise
 
             except BaseException as error:

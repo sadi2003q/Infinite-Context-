@@ -18,6 +18,10 @@ It joins the main model and the Python environment:
            submit_answer(secret_number)
     5. If the model uses up all its loops, it is asked one last time for an answer.
 
+From Stage 3, the model's code can also call ask_helper(question, text) to let the
+helper model read a piece of the history (see harness/helper_model.py). This is
+switched on by giving MemoryHarness a HelperModel.
+
 Example of one run (what the model and the harness say to each other):
 
     Harness -> model : Question: what is the secret number?
@@ -51,6 +55,7 @@ from tqdm import tqdm
 
 import config
 from harness.groq_client import GroqClient
+from harness.helper_model import HELPER_FUNCTION_NAME
 from harness.python_environment import ANSWER_FUNCTION_NAME
 from harness.python_environment import HISTORY_VARIABLE_NAME
 from harness.python_environment import PythonEnvironment
@@ -132,13 +137,17 @@ class LoopStepRecord:
         code_blocks (list of CodeBlockRecord): Every code block in the reply, in order.
         prompt_tokens (int): Tokens sent to the model in this round.
         completion_tokens (int): Tokens the model wrote in this round.
-        seconds_taken (float): Time for the model call plus running the code.
+        seconds_taken (float): Time for the model call plus running the code
+            (including any helper calls the code made).
+        helper_calls (int): Helper-model calls the code made in this round
+            (0 if the helper is switched off).
 
     Example:
         LoopStepRecord(loop_number=1,
                        model_text="```python\\nprint(conversation_history[:200])\\n```",
                        thinking_characters=0, code_blocks=[...],
-                       prompt_tokens=850, completion_tokens=40, seconds_taken=1.3)
+                       prompt_tokens=850, completion_tokens=40, seconds_taken=1.3,
+                       helper_calls=0)
     """
 
     loop_number: int
@@ -148,6 +157,7 @@ class LoopStepRecord:
     prompt_tokens: int
     completion_tokens: int
     seconds_taken: float
+    helper_calls: int = 0
 
 
 @dataclass
@@ -171,10 +181,19 @@ class HarnessRunResult:
             Shows how big the model's input grew during the run.
         seconds_taken (float): Total time for the question.
         steps (list of LoopStepRecord): Every round, in order (used for the step-by-step log).
+        number_of_helper_calls (int): Helper-model calls made to Groq for this question
+            (0 if the helper is switched off).
+        number_of_refused_helper_calls (int): Helper calls refused because the
+            helper-call limit was reached.
+        helper_prompt_tokens (int): Total tokens sent to the helper model.
+        helper_completion_tokens (int): Total tokens the helper model wrote.
+        helper_call_records (list of HelperCallRecord): Every helper call, in order
+            (used for the step-by-step log).
 
     Example:
         HarnessRunResult(question="What is the secret number?", final_answer="4721",
-                         status="answered", number_of_loops=2, ...)
+                         status="answered", number_of_loops=2, ...,
+                         number_of_helper_calls=0)
     """
 
     question: str
@@ -188,6 +207,11 @@ class HarnessRunResult:
     largest_input_tokens: int
     seconds_taken: float
     steps: list = field(default_factory=list)
+    number_of_helper_calls: int = 0
+    number_of_refused_helper_calls: int = 0
+    helper_prompt_tokens: int = 0
+    helper_completion_tokens: int = 0
+    helper_call_records: list = field(default_factory=list)
 
 
 # ------------------------------------------------------------------
@@ -375,17 +399,27 @@ class MemoryHarness:
         groq_client (GroqClient): The client used for every main-model call.
         max_loops (int): The most rounds per question.
         show_steps (bool): Whether each round is printed in the terminal.
+        helper_model (HelperModel or None): Gives the model's code ask_helper(question, text).
+            None means the helper is switched off (as in Stage 2).
         extra_functions (dict): Extra functions the model may call, as
-            name -> (function, description). Empty until Stage 3 adds helper calls.
+            name -> (function, description). Includes ask_helper when helper_model is given.
 
     Example:
         groq_client = GroqClient()
-        memory_harness = MemoryHarness(groq_client)
+        helper_model = HelperModel(groq_client)
+        memory_harness = MemoryHarness(groq_client, helper_model=helper_model)
         result = memory_harness.answer("What is the secret number?", long_text)
         print(result.final_answer, result.status)
     """
 
-    def __init__(self, groq_client, max_loops=config.HARNESS_MAX_LOOPS, show_steps=True, extra_functions=None):
+    def __init__(
+        self,
+        groq_client,
+        max_loops=config.HARNESS_MAX_LOOPS,
+        show_steps=True,
+        extra_functions=None,
+        helper_model=None,
+    ):
         """Get ready to answer questions.
 
         Args:
@@ -395,18 +429,51 @@ class MemoryHarness:
             show_steps (bool): Print one line per round. Default: True.
             extra_functions (dict or None): Extra functions for the model's code, as
                 name -> (function, description). None means no extra functions.
+            helper_model (HelperModel or None): If given, the model's code can call
+                ask_helper(question, text), with the helper's limits. None switches the
+                helper off. Default: None.
 
         Example:
             MemoryHarness(groq_client, max_loops=10, show_steps=False)
+            MemoryHarness(groq_client, helper_model=HelperModel(groq_client))
         """
         self.groq_client = groq_client
         self.max_loops = max_loops
         self.show_steps = show_steps
-        if extra_functions is None:
-            extra_functions = {}
-        self.extra_functions = extra_functions
+        self.helper_model = helper_model
+
+        # Copy the extra functions, so the caller's dictionary is never changed.
+        self.extra_functions = {}
+        if extra_functions is not None:
+            for function_name in extra_functions:
+                self.extra_functions[function_name] = extra_functions[function_name]
+
+        # Add ask_helper(...) when the helper is switched on. From here on it is
+        # handled like any other extra function: added to the environment and
+        # described in the model's instructions.
+        if helper_model is not None:
+            self.extra_functions[HELPER_FUNCTION_NAME] = (
+                helper_model.ask_helper,
+                helper_model.describe_for_main_model(),
+            )
 
     # -------------------------------------------------- small helpers
+    def count_helper_calls(self):
+        """Return how many helper calls have been made to Groq for the current question.
+
+        Args:
+            None.
+
+        Returns:
+            int: The number of real helper calls, or 0 if the helper is switched off.
+
+        Example:
+            Before a round: 4. After a round whose code called ask_helper 3 times: 7.
+        """
+        if self.helper_model is None:
+            return 0
+        return self.helper_model.number_of_calls
+
     def print_step(self, message):
         """Print one progress line without breaking a tqdm progress bar.
 
@@ -526,6 +593,11 @@ class MemoryHarness:
             result.number_of_loops ->  2
         """
         start_time = time.time()
+
+        # Every question gets its own full set of helper calls.
+        if self.helper_model is not None:
+            self.helper_model.start_new_question()
+
         environment = self.make_environment(conversation_history)
         messages = self.build_starting_messages(question, environment)
 
@@ -541,6 +613,7 @@ class MemoryHarness:
         # The main loop: the model writes code, the harness runs it, until submit_answer(...).
         for loop_number in range(1, self.max_loops + 1):
             step_start_time = time.time()
+            helper_calls_before_round = self.count_helper_calls()
 
             # Step 1: ask the main model.
             reply = self.groq_client.ask_main_model(messages)
@@ -551,7 +624,8 @@ class MemoryHarness:
 
             messages.append({"role": "assistant", "content": reply.text})
 
-            # Step 2: run its code blocks (this is where submit_answer(...) is normally called).
+            # Step 2: run its code blocks (this is where ask_helper(...) and
+            # submit_answer(...) are called).
             code_blocks = find_code_blocks(reply.text)
             code_block_records = self.run_code_blocks(code_blocks, environment)
             for record in code_block_records:
@@ -567,6 +641,7 @@ class MemoryHarness:
                 prompt_tokens=reply.prompt_tokens,
                 completion_tokens=reply.completion_tokens,
                 seconds_taken=time.time() - step_start_time,
+                helper_calls=self.count_helper_calls() - helper_calls_before_round,
             )
             steps.append(step_record)
             self.print_loop_line(step_record)
@@ -593,6 +668,18 @@ class MemoryHarness:
             total_completion_tokens = total_completion_tokens + last_reply.completion_tokens
             largest_input_tokens = max(largest_input_tokens, last_reply.prompt_tokens)
 
+        # Collect the helper numbers for this question.
+        number_of_helper_calls = 0
+        number_of_refused_helper_calls = 0
+        helper_prompt_tokens = 0
+        helper_completion_tokens = 0
+        helper_call_records = []
+        if self.helper_model is not None:
+            number_of_helper_calls = self.helper_model.number_of_calls
+            number_of_refused_helper_calls = self.helper_model.number_of_refused_calls
+            helper_prompt_tokens, helper_completion_tokens = self.helper_model.count_tokens()
+            helper_call_records = list(self.helper_model.call_records)
+
         result = HarnessRunResult(
             question=question,
             final_answer=final_answer,
@@ -605,6 +692,11 @@ class MemoryHarness:
             largest_input_tokens=largest_input_tokens,
             seconds_taken=time.time() - start_time,
             steps=steps,
+            number_of_helper_calls=number_of_helper_calls,
+            number_of_refused_helper_calls=number_of_refused_helper_calls,
+            helper_prompt_tokens=helper_prompt_tokens,
+            helper_completion_tokens=helper_completion_tokens,
+            helper_call_records=helper_call_records,
         )
         return result
 
@@ -659,6 +751,8 @@ class MemoryHarness:
 
         Example:
             Prints:  [loop 2/20] 1 code block (0 errors) | output 38 chars | 850 tokens in | 1.2 s
+            With the helper switched on, the number of helper calls is added:
+                     [loop 2/20] 1 code block (0 errors) | output 38 chars | 850 tokens in | 5 helper calls | 6.3 s
         """
         number_of_blocks = len(step_record.code_blocks)
         number_of_errors = 0
@@ -669,11 +763,17 @@ class MemoryHarness:
                 number_of_errors = number_of_errors + 1
 
         block_word = "code block" if number_of_blocks == 1 else "code blocks"
+
+        helper_text = ""
+        if self.helper_model is not None:
+            helper_text = f"{step_record.helper_calls} helper calls | "
+
         self.print_step(
             f"    [loop {step_record.loop_number}/{self.max_loops}] "
             f"{number_of_blocks} {block_word} ({number_of_errors} errors) | "
             f"output {output_characters:,} chars | "
             f"{step_record.prompt_tokens:,} tokens in | "
+            f"{helper_text}"
             f"{step_record.seconds_taken:.1f} s"
         )
 
