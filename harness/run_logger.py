@@ -278,6 +278,8 @@ def build_summary_lines(run_result):
         f"{run_result.helper_completion_tokens:,} out"
     )
     lines.append(f"Largest main input  : {run_result.largest_input_tokens:,} tokens")
+    if run_result.stopped_by_input_budget:
+        lines.append(f"Input budget        : stopped the loop early ({run_result.input_budget_note})")
     lines.append(f"Time                : {run_result.seconds_taken:.1f} s")
     return lines
 

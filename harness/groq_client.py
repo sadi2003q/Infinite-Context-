@@ -73,6 +73,10 @@ class AllKeysUsedUpError(Exception):
     """
 
 
+# How much of Groq's own error text is kept in a RequestTooLargeError message.
+GROQ_ERROR_TEXT_MAX_CHARACTERS = 400
+
+
 class RequestTooLargeError(Exception):
     """Raised when one request is bigger than the model accepts (Groq error 413).
 
@@ -898,8 +902,12 @@ class GroqClient:
             except groq.APIStatusError as error:
                 # 413 = the request is too big for this model. Waiting will not help.
                 if error.status_code == 413:
+                    # Keep Groq's own words: they say the limit and the requested size,
+                    # for example "Limit 6000, Requested 7214". Cut to one short line.
+                    groq_text = str(error).replace("\n", " ")[:GROQ_ERROR_TEXT_MAX_CHARACTERS]
                     raise RequestTooLargeError(
-                        f"The request is too large for {model_name}. Send less text in one call."
+                        f"The request is too large for {model_name}. Send less text in one call. "
+                        f"Groq said: {groq_text}"
                     ) from error
                 raise
 

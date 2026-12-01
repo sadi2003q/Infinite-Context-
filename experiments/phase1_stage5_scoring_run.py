@@ -80,6 +80,8 @@ def parse_arguments():
             - max_loops (int): most main-model rounds per question. Default: config.HARNESS_MAX_LOOPS.
             - helper_max_calls (int): most helper calls per question.
               Default: config.HELPER_MAX_CALLS_PER_QUESTION.
+            - max_input_tokens (int): the input-size budget, the most tokens one main-model
+              request may hold. Default: config.MAIN_MODEL_MAX_INPUT_TOKENS.
             - no_helper (bool): switch the helper model off. Default: False.
             - stop_after (int): stop cleanly after this many NEW questions (0 = never).
               Used for the stop-and-resume test. Default: 0.
@@ -135,6 +137,13 @@ def parse_arguments():
         type=int,
         default=config.HELPER_MAX_CALLS_PER_QUESTION,
         help=f"The most helper calls per question (default: {config.HELPER_MAX_CALLS_PER_QUESTION}).",
+    )
+    parser.add_argument(
+        "--max-input-tokens",
+        type=int,
+        default=config.MAIN_MODEL_MAX_INPUT_TOKENS,
+        help=f"Input-size budget: the most tokens one main-model request may hold; above it, "
+             f"the model is asked for its final answer (default: {config.MAIN_MODEL_MAX_INPUT_TOKENS}).",
     )
     parser.add_argument(
         "--no-helper",
@@ -198,7 +207,7 @@ def make_settings(arguments):
             {"benchmark": "longmemeval_s", "split": "dev", "number_of_questions": 50,
              "seed": 42, "main_model": "qwen/qwen3.8-27b", "helper_model": "openai/gpt-oss-20b",
              "judge_model": "openai/gpt-oss-120b", "max_loops": 20, "helper_max_calls": 40,
-             "use_helper": True, "history_text_version": 1}
+             "max_input_tokens": 6000, "use_helper": True, "history_text_version": 1}
     """
     settings = {
         "benchmark": arguments.benchmark,
@@ -210,6 +219,7 @@ def make_settings(arguments):
         "judge_model": config.JUDGE_MODEL_NAME,
         "max_loops": arguments.max_loops,
         "helper_max_calls": arguments.helper_max_calls,
+        "max_input_tokens": arguments.max_input_tokens,
         "use_helper": not arguments.no_helper,
         "history_text_version": HISTORY_TEXT_VERSION,
     }
@@ -245,8 +255,9 @@ def answer_one_question(memory_harness, judge_model, run_logger, conversation, q
     history_text = build_history_text(conversation)
     start_time = time.time()
 
-    # Step 1: the harness answers. If the main model's input grows too large for
-    # Groq, the question is recorded as a failure instead of stopping the whole run.
+    # Step 1: the harness answers. The harness itself handles requests that grow too
+    # large (input-size budget). This catch is only a safety net: if one still escapes,
+    # the question is recorded as a failure instead of stopping the whole run.
     try:
         run_result = memory_harness.answer(question_text, history_text)
     except RequestTooLargeError as error:
@@ -301,6 +312,8 @@ def print_question_line(record):
         Prints:  -> RIGHT | answer: Max | 3 loops | 2 helper calls | 1,850 tokens in max | 24.1 s
     """
     verdict_text = "RIGHT" if record["is_correct"] else f"WRONG ({record['failure_type']})"
+    if record["stopped_by_input_budget"]:
+        verdict_text = verdict_text + " [stopped by input budget]"
     answer_text = record["final_answer"].replace("\n", " ")[:40]
     if answer_text == "":
         answer_text = "(none)"
@@ -334,7 +347,10 @@ def print_header(arguments, run_name):
     print(f"  Main model   : {config.MAIN_MODEL_NAME}")
     print(f"  Helper model : {helper_text}")
     print(f"  Judge model  : {config.JUDGE_MODEL_NAME}")
-    print(f"  Limits       : {arguments.max_loops} loops | {arguments.helper_max_calls} helper calls per question")
+    print(
+        f"  Limits       : {arguments.max_loops} loops | {arguments.helper_max_calls} helper calls | "
+        f"{arguments.max_input_tokens:,} input tokens per request"
+    )
     print(f"  Run name     : {run_name}")
     if arguments.split == "test":
         print("  WARNING      : you chose the TEST split. The plan keeps it untouched until Phase 7.")
@@ -460,6 +476,7 @@ def main():
         max_loops=arguments.max_loops,
         show_steps=not arguments.quiet,
         helper_model=helper_model,
+        max_input_tokens=arguments.max_input_tokens,
     )
     judge_model = JudgeModel(groq_client)
     run_logger = RunLogger(run_name)

@@ -55,6 +55,7 @@ from tqdm import tqdm
 
 import config
 from harness.groq_client import GroqClient
+from harness.groq_client import RequestTooLargeError
 from harness.helper_model import HELPER_FUNCTION_NAME
 from harness.python_environment import ANSWER_FUNCTION_NAME
 from harness.python_environment import HISTORY_VARIABLE_NAME
@@ -94,6 +95,11 @@ NO_CODE_NO_ANSWER_MESSAGE = (
     f"Your reply had no ```python code block and did not call {ANSWER_FUNCTION_NAME}(...). "
     f"Write code in a ```python block to keep searching, "
     f"or call {ANSWER_FUNCTION_NAME}(your answer) inside a ```python block."
+)
+
+INPUT_BUDGET_MESSAGE = (
+    "The output of your last code is not shown, because the input-size limit "
+    "for this question has been reached."
 )
 
 LAST_CHANCE_MESSAGE = (
@@ -191,6 +197,11 @@ class HarnessRunResult:
             (used for the step-by-step log).
         last_chance_text (str): The main model's reply when it was asked for its answer
             after the last loop ("" if it answered within its loops).
+        stopped_by_input_budget (bool): True if the loop stopped early because the next
+            request to the main model would have been too large (see
+            config.MAIN_MODEL_MAX_INPUT_TOKENS), or Groq refused one as too large.
+        input_budget_note (str): Why the input budget stopped the loop, for the log
+            (for example Groq's own error text). "" if it did not stop the loop.
 
     Example:
         HarnessRunResult(question="What is the secret number?", final_answer="4721",
@@ -215,6 +226,8 @@ class HarnessRunResult:
     helper_completion_tokens: int = 0
     helper_call_records: list = field(default_factory=list)
     last_chance_text: str = ""
+    stopped_by_input_budget: bool = False
+    input_budget_note: str = ""
 
 
 # ------------------------------------------------------------------
@@ -390,6 +403,69 @@ def build_function_list_text(extra_functions):
 
 
 # ------------------------------------------------------------------
+# Estimating the size of the next request (the input-size budget)
+# ------------------------------------------------------------------
+def estimate_text_tokens(text):
+    """Estimate how many tokens a text uses, without calling any model.
+
+    Uses config.CHARACTERS_PER_TOKEN_ESTIMATE (3 characters per token, a careful
+    estimate), rounded up.
+
+    Args:
+        text (str): Any text.
+
+    Returns:
+        int: The estimated number of tokens. 0 for empty text.
+
+    Example:
+        estimate_text_tokens("Output of code block 1: 42")  ->  9   (26 characters / 3, rounded up)
+    """
+    number_of_characters = len(text)
+    characters_per_token = config.CHARACTERS_PER_TOKEN_ESTIMATE
+    estimated_tokens = (number_of_characters + characters_per_token - 1) // characters_per_token
+    return estimated_tokens
+
+
+def estimate_next_request_tokens(messages, last_reply, next_message):
+    """Estimate the size of the next request to the main model, before sending it.
+
+    The next request = everything sent last time + the model's last reply + the new
+    message. The size of "everything sent last time" is known exactly, because Groq
+    reports it (last_reply.prompt_tokens). Only the two new pieces are estimated.
+    The model's thinking is not counted, because it is not sent back to the model.
+
+    Args:
+        messages (list of dict): The whole conversation with the main model so far,
+            including its last reply (used only if Groq did not report token counts).
+        last_reply (ModelReply): The main model's last reply.
+        next_message (str): The message about to be added (the code outputs).
+
+    Returns:
+        int: The estimated number of tokens of the next request.
+
+    Example:
+        The last request had 3,000 tokens, the reply is 300 characters and the code
+        output is 1,500 characters:
+            3,000 + 100 + 500  ->  3,600
+    """
+    # Normal case: Groq told us the exact size of the last request.
+    if last_reply.prompt_tokens > 0:
+        estimated_tokens = (
+            last_reply.prompt_tokens
+            + estimate_text_tokens(last_reply.text)
+            + estimate_text_tokens(next_message)
+        )
+        return estimated_tokens
+
+    # Groq did not report it: estimate the whole conversation from its characters.
+    all_text_parts = []
+    for message in messages:
+        all_text_parts.append(message["content"])
+    all_text_parts.append(next_message)
+    return estimate_text_tokens("".join(all_text_parts))
+
+
+# ------------------------------------------------------------------
 # The loop
 # ------------------------------------------------------------------
 class MemoryHarness:
@@ -401,6 +477,8 @@ class MemoryHarness:
     Attributes:
         groq_client (GroqClient): The client used for every main-model call.
         max_loops (int): The most rounds per question.
+        max_input_tokens (int): The input-size budget: the most tokens one request to
+            the main model may hold.
         show_steps (bool): Whether each round is printed in the terminal.
         helper_model (HelperModel or None): Gives the model's code ask_helper(question, text).
             None means the helper is switched off (as in Stage 2).
@@ -422,6 +500,7 @@ class MemoryHarness:
         show_steps=True,
         extra_functions=None,
         helper_model=None,
+        max_input_tokens=config.MAIN_MODEL_MAX_INPUT_TOKENS,
     ):
         """Get ready to answer questions.
 
@@ -435,6 +514,9 @@ class MemoryHarness:
             helper_model (HelperModel or None): If given, the model's code can call
                 ask_helper(question, text), with the helper's limits. None switches the
                 helper off. Default: None.
+            max_input_tokens (int): The input-size budget for one main-model request,
+                in tokens. Must be more than the first request (about 1,000 tokens).
+                Default: config.MAIN_MODEL_MAX_INPUT_TOKENS.
 
         Example:
             MemoryHarness(groq_client, max_loops=10, show_steps=False)
@@ -442,6 +524,7 @@ class MemoryHarness:
         """
         self.groq_client = groq_client
         self.max_loops = max_loops
+        self.max_input_tokens = max_input_tokens
         self.show_steps = show_steps
         self.helper_model = helper_model
 
@@ -588,6 +671,8 @@ class MemoryHarness:
         Raises:
             AllKeysUsedUpError: If every Groq key is used up for the main model.
                 The experiment script should save its progress and stop.
+            (A request that is too large is NOT raised: the loop stops early and the
+            model is asked for its final answer; see stopped_by_input_budget.)
 
         Example:
             result = memory_harness.answer("What is the secret number?", long_text)
@@ -612,6 +697,9 @@ class MemoryHarness:
         total_prompt_tokens = 0
         total_completion_tokens = 0
         largest_input_tokens = 0
+        stopped_by_input_budget = False
+        input_budget_note = ""
+        skip_last_chance = False
 
         # The main loop: the model writes code, the harness runs it, until submit_answer(...).
         for loop_number in range(1, self.max_loops + 1):
@@ -622,8 +710,24 @@ class MemoryHarness:
             if self.helper_model is not None:
                 self.helper_model.set_loop_number(loop_number)
 
-            # Step 1: ask the main model.
-            reply = self.groq_client.ask_main_model(messages)
+            # Step 1: ask the main model. If Groq still refuses the request as too
+            # large (the estimate was too low), stop the loop the same way as the budget.
+            try:
+                reply = self.groq_client.ask_main_model(messages)
+            except RequestTooLargeError as error:
+                stopped_by_input_budget = True
+                input_budget_note = str(error)
+                self.print_step(f"    [input budget] Groq refused loop {loop_number} as too large")
+
+                # In loop 1 there is no code output to hide, so no last chance is possible.
+                if loop_number == 1:
+                    skip_last_chance = True
+                    break
+
+                # Hide the newest code output, so the final-answer request is smaller.
+                messages[-1]["content"] = INPUT_BUDGET_MESSAGE
+                break
+
             number_of_main_calls = number_of_main_calls + 1
             total_prompt_tokens = total_prompt_tokens + reply.prompt_tokens
             total_completion_tokens = total_completion_tokens + reply.completion_tokens
@@ -665,19 +769,39 @@ class MemoryHarness:
                 next_message = build_code_output_message(code_block_records)
             else:
                 next_message = NO_CODE_NO_ANSWER_MESSAGE
+
+            # Step 6: the input-size budget. If the next request would be too large,
+            # do not send it: hide the output and ask for the final answer instead.
+            estimated_tokens = estimate_next_request_tokens(messages, reply, next_message)
+            if estimated_tokens > self.max_input_tokens:
+                stopped_by_input_budget = True
+                input_budget_note = (
+                    f"the next request would be about {estimated_tokens:,} tokens, "
+                    f"over the budget of {self.max_input_tokens:,}"
+                )
+                self.print_step(f"    [input budget] {input_budget_note}; asking for the final answer")
+                messages.append({"role": "user", "content": INPUT_BUDGET_MESSAGE})
+                break
+
             messages.append({"role": "user", "content": next_message})
 
         # All loops used without an answer: ask one last time.
+        # (This also runs when the input-size budget stopped the loop early.)
         last_chance_text = ""
-        if status == "no_answer":
+        if status == "no_answer" and not skip_last_chance:
             if self.helper_model is not None:
                 self.helper_model.set_loop_number(self.max_loops + 1)
             final_answer, status, last_reply = self.ask_last_chance(messages, environment)
-            last_chance_text = last_reply.text
-            number_of_main_calls = number_of_main_calls + 1
-            total_prompt_tokens = total_prompt_tokens + last_reply.prompt_tokens
-            total_completion_tokens = total_completion_tokens + last_reply.completion_tokens
-            largest_input_tokens = max(largest_input_tokens, last_reply.prompt_tokens)
+
+            # last_reply is None if Groq refused even the final-answer request as too large.
+            if last_reply is None:
+                last_chance_text = "(the final-answer request was also refused as too large)"
+            else:
+                last_chance_text = last_reply.text
+                number_of_main_calls = number_of_main_calls + 1
+                total_prompt_tokens = total_prompt_tokens + last_reply.prompt_tokens
+                total_completion_tokens = total_completion_tokens + last_reply.completion_tokens
+                largest_input_tokens = max(largest_input_tokens, last_reply.prompt_tokens)
 
         # Collect the helper numbers for this question.
         number_of_helper_calls = 0
@@ -709,6 +833,8 @@ class MemoryHarness:
             helper_completion_tokens=helper_completion_tokens,
             helper_call_records=helper_call_records,
             last_chance_text=last_chance_text,
+            stopped_by_input_budget=stopped_by_input_budget,
+            input_budget_note=input_budget_note,
         )
         return result
 
@@ -728,7 +854,8 @@ class MemoryHarness:
             tuple: Three values.
                 - final_answer (str): The answer, or "" if none was given.
                 - status (str): "answered_after_limit" or "no_answer".
-                - reply (ModelReply): The model's reply, so its tokens can be counted.
+                - reply (ModelReply or None): The model's reply, so its tokens can be
+                  counted. None if Groq refused the request as too large.
 
         Example:
             final_answer, status, reply = self.ask_last_chance(messages, environment)
@@ -738,7 +865,12 @@ class MemoryHarness:
         last_message = messages[-1]
         last_message["content"] = last_message["content"] + "\n\n" + LAST_CHANCE_MESSAGE
 
-        reply = self.groq_client.ask_main_model(messages)
+        # Even this request can be refused as too large; then there is no answer.
+        try:
+            reply = self.groq_client.ask_main_model(messages)
+        except RequestTooLargeError:
+            self.print_step("    [last chance] refused as too large; no final answer")
+            return "", "no_answer", None
 
         # Run the reply's code, so a submit_answer(...) inside a block is received.
         code_blocks = find_code_blocks(reply.text)

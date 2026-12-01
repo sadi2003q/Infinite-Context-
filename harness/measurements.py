@@ -151,6 +151,8 @@ def build_question_record(conversation, question, question_text, history_charact
         "final_answer": run_result.final_answer,
         "status": run_result.status,
         "error_message": "",
+        "stopped_by_input_budget": run_result.stopped_by_input_budget,
+        "input_budget_note": run_result.input_budget_note,
 
         # Measurement 1: accuracy (the judge's verdict).
         "is_correct": verdict.is_correct,
@@ -223,6 +225,8 @@ def build_error_record(conversation, question, question_text, history_characters
         "final_answer": "",
         "status": "error",
         "error_message": error_message,
+        "stopped_by_input_budget": False,
+        "input_budget_note": "",
         "is_correct": False,
         "judge_prompt": "skipped",
         "judge_reply": "(no judge call: the question could not be run)",
@@ -303,6 +307,8 @@ def summarise_group(records):
             - failure_counts (dict): failure type -> how many
             - average_input_tokens (float), largest_input_tokens (int)
             - number_of_unclear_verdicts (int)
+            - number_stopped_by_input_budget (int): questions whose loop the input-size
+              budget stopped early
 
     Example:
         summary = summarise_group(records)
@@ -313,11 +319,16 @@ def summarise_group(records):
     # Measurement 1: accuracy.
     number_correct = 0
     number_of_unclear_verdicts = 0
+    number_stopped_by_input_budget = 0
     for record in records:
         if record["is_correct"]:
             number_correct = number_correct + 1
         if record["judge_verdict_unclear"]:
             number_of_unclear_verdicts = number_of_unclear_verdicts + 1
+
+        # Records saved before the input budget existed do not have this key.
+        if record.get("stopped_by_input_budget", False):
+            number_stopped_by_input_budget = number_stopped_by_input_budget + 1
 
     accuracy_percent = 0.0
     if number_of_questions > 0:
@@ -359,6 +370,7 @@ def summarise_group(records):
         "average_input_tokens": round(average(input_sizes), 1),
         "largest_input_tokens": largest_input_tokens,
         "number_of_unclear_verdicts": number_of_unclear_verdicts,
+        "number_stopped_by_input_budget": number_stopped_by_input_budget,
     }
     return summary
 
@@ -443,6 +455,8 @@ def build_results_tables(summaries):
     lines.append("")
     lines.append("  Tokens = main model + helper model, in and out (the judge is not counted).")
     lines.append("  Input = the biggest single input sent to the main model in a question.")
+    budget_count = summaries[ALL_QUESTIONS_ROW_NAME]["number_stopped_by_input_budget"]
+    lines.append(f"  Questions stopped early by the input-size budget: {budget_count}")
 
     # Table 2: failures by type.
     lines.append("")
@@ -517,6 +531,8 @@ def make_example_records():
             "final_answer": final_answer,
             "status": status,
             "error_message": "",
+            "stopped_by_input_budget": status == "answered_after_limit",
+            "input_budget_note": "",
             "is_correct": is_correct,
             "judge_prompt": "normal",
             "judge_reply": "yes" if is_correct else "no",

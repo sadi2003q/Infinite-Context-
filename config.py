@@ -136,6 +136,24 @@ CONTEXT_PREVIEW_CHARACTERS = 300
 # When this is reached, the model is asked one last time for its final answer.
 HARNESS_MAX_LOOPS = 20
 
+# Input-size budget: the most tokens ONE request to the main model may hold.
+# Every loop adds the model's reply and the code output to the messages, so the
+# request grows. Groq's free tier refuses a single request above a fixed size
+# (error 413), and switching keys does not help. So, before each call, the harness
+# estimates the size of the next request; if it would go over this budget, the
+# harness does not send it and asks the model for its final answer instead
+# (like the loop limit, but counted in tokens). The question then counts as
+# "ran out of budget" instead of crashing.
+# 6,326 tokens was the largest request that worked in the first Stage 5 run.
+# Once a 413 message shows Groq's real limit ("Limit X, Requested Y"), set this
+# a little below X.
+MAIN_MODEL_MAX_INPUT_TOKENS = 6000
+
+# Used to estimate tokens from text: about 1 token per this many characters.
+# Normal English is about 4; 3 is used to be careful, because code and numbers
+# use more tokens per character.
+CHARACTERS_PER_TOKEN_ESTIMATE = 3
+
 
 # ------------------------------------------------------------------
 # Helper model calls (used by harness/helper_model.py)
