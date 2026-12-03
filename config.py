@@ -242,6 +242,43 @@ MAIN_MODEL_TOKENS_PER_DAY_ESTIMATE = 6_600_000
 
 
 # ------------------------------------------------------------------
+# Phase 3: graph memory (everything in the graph/ folder)
+# ------------------------------------------------------------------
+# Where the graph work saves its files: notes now, the graph and the
+# Obsidian-style folder in later stages.
+GRAPH_RESULTS_FOLDER = RESULTS_FOLDER / "graph"
+
+# The four kinds of note (research_plan.md, section 4):
+#   fact       - something true about a person's life ("Melanie adopted a puppy named Max")
+#   preference - something a person likes, dislikes or prefers ("Melanie prefers painting to screens")
+#   project    - an ongoing plan, goal or piece of work ("Caroline is studying to be a counselor")
+#   setup      - tools, devices, places or routines a person uses ("Caroline uses a MacBook Air")
+NOTE_TYPES = ["fact", "preference", "project", "setup"]
+
+# Stage 1, note extraction: how many earlier turns are shown to the helper model
+# with each turn. They are used ONLY to understand words like "he", "it" or "that
+# one"; no notes are made from them.
+NOTE_CONTEXT_TURNS_BEFORE = 2
+
+# The most "mentions" (people, pets, places, things) kept for one note.
+# Each mention becomes a node of the graph in Stage 3, so a short list keeps the
+# graph clean.
+NOTE_MAX_MENTIONS = 5
+
+# Graph test script (python -m graph.test): default data.
+#   "sample" - a small hand-written conversation of 8 turns (fast, cheap)
+#   "locomo" - the first turns of one LoCoMo development conversation
+GRAPH_TEST_DEFAULT_SOURCE = "sample"
+
+# How many LoCoMo turns the graph test uses by default (only with --source locomo).
+GRAPH_TEST_DEFAULT_TURNS = 30
+
+# Long texts (prompts, model replies) are cut to this many characters when the
+# graph classes print what they are doing, so the terminal stays readable.
+GRAPH_PRINT_MAX_CHARACTERS = 400
+
+
+# ------------------------------------------------------------------
 # Stage 2 test: needle in a haystack (experiments/phase1_stage2_needle_test.py)
 # ------------------------------------------------------------------
 # How many words of filler text (the "haystack") hide the secret sentence (the "needle").

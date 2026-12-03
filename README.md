@@ -45,6 +45,7 @@ memory-harness/
   data/              - benchmark files and the development/test splits
   memory/            - memory levels: profile card, notes, graph, raw history
   harness/           - main loop, models, tools, add-ons
+  graph/             - graph memory (Phase 3): typed notes, weighted graph, test.py
   experiments/       - one script per phase (phase1_baseline.py, ...)
   results/           - saved scores, logs and tables
 ```
@@ -147,6 +148,20 @@ from the saved answers (no model calls), add `--table-only`; to include unfinish
 python -m harness.plain_model \
     --number-of-questions 5
 ```
+
+### Graph memory test (Phase 3, branch graph-memory)
+
+Sends a conversation in and prints what every function does, one step at a time:
+
+```bash
+python -m graph.test \
+    --part notes \
+    --source sample
+```
+
+Use `--source locomo --turns 30` for real LoCoMo data, `--check functions` or
+`--check conversation` to run one check only, and `--quiet` to hide the step-by-step lines.
+Notes are saved in `results/graph/`.
 
 To print the current default settings:
 
