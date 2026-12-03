@@ -206,6 +206,42 @@ STAGE5_DEFAULT_BENCHMARK = "longmemeval_s"
 
 
 # ------------------------------------------------------------------
+# Stage 6: the full baseline, 3 runs + the plain model reference
+# (experiments/phase1_baseline.py, harness/plain_model.py, harness/combined_results.py)
+# ------------------------------------------------------------------
+# Which benchmark the baseline uses by default (LongMemEval only for now; LoCoMo later).
+STAGE6_DEFAULT_BENCHMARK = "longmemeval_s"
+
+# How many development questions the baseline uses. 0 = every question of the split
+# (150 for LongMemEval-S dev). Do not shrink this to save time: every later phase is
+# compared with this baseline on exactly these questions.
+STAGE6_NUMBER_OF_QUESTIONS = 0
+
+# The methods of the baseline, in the order they are run inside each run number.
+#   "plain_model" - the main model alone, recent history only, one call (cheap, runs first)
+#   "harness"     - the Recursive Language Model harness (main + helper model)
+BASELINE_METHOD_NAMES = ["plain_model", "harness"]
+
+# Plain model: tokens kept free on top of the instructions and the question, because
+# the token count of the history is only estimated (3 characters per token).
+PLAIN_MODEL_SAFETY_TOKENS = 200
+
+# Plain model: if Groq still refuses the request as too large (error 413), the history
+# is made smaller by this factor (0.8 = 20% smaller) and the call is tried again,
+# at most this many times. After that the question counts as "no answer".
+PLAIN_MODEL_SHRINK_FACTOR = 0.8
+PLAIN_MODEL_MAX_SHRINK_ATTEMPTS = 3
+
+# Used only to PRINT an estimate of the tokens and days still needed (never to stop a run).
+# Main-model tokens per question, from the Stage 5 run (harness) and the input budget (plain model).
+# Once some answers are saved, their real averages are used instead.
+EXPECTED_MAIN_TOKENS_PER_QUESTION = {"harness": 23_000, "plain_model": 6_000}
+
+# About how many main-model tokens all the Groq keys allow per day.
+MAIN_MODEL_TOKENS_PER_DAY_ESTIMATE = 6_600_000
+
+
+# ------------------------------------------------------------------
 # Stage 2 test: needle in a haystack (experiments/phase1_stage2_needle_test.py)
 # ------------------------------------------------------------------
 # How many words of filler text (the "haystack") hide the secret sentence (the "needle").

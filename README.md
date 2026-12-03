@@ -121,6 +121,33 @@ python -m experiments.phase1_stage5_scoring_run \
     --questions 50
 ```
 
+### Full baseline (Phase 1, Stage 6)
+
+Answers every LongMemEval-S development question (150) with two methods, 3 runs each:
+
+- **Plain model reference**: the main model alone, with as much of the most recent history
+  as fits in the 6,000-token input budget, one call, no search.
+- **Harness**: the Recursive Language Model method (main model + helper model), as in Stage 5.
+
+The whole job is about 13 million main-model tokens (2 to 3 days of Groq keys). When the
+keys run out, the run stops cleanly; run the same command again the next day to continue:
+
+```bash
+python -m experiments.phase1_baseline \
+    --benchmark longmemeval_s \
+    --runs 3
+```
+
+It ends with the combined table (average and spread across the 3 runs) in
+`results/phase1_baseline_longmemeval_s_dev_combined_table.txt`. To rebuild only the table
+from the saved answers (no model calls), add `--table-only`; to include unfinished runs, add
+`--include-partial`. To see how much history the plain model gets (no model calls):
+
+```bash
+python -m harness.plain_model \
+    --number-of-questions 5
+```
+
 To print the current default settings:
 
 ```bash
