@@ -1,395 +1,520 @@
 """
-Test script for the graph memory. Sends a conversation in and prints what every
-function does, one step at a time.
+Test script for Phase 3, Stage 2: marking outdated notes.
 
-Parts (more are added as the stages are built):
-    notes  - Stage 1: NoteExtractor (graph/note_extractor.py)
+It makes notes with NoteExtractor (Stage 1), then runs OutdatedNoteChecker
+(Stage 2) and prints which older notes were marked OLD.
 
-Two checks for each part:
-    functions     - calls every function of the class ONE BY ONE on one turn,
-                    private ones too, and prints what each one returns.
-                    Also checks the reply reader on hand-made broken replies
-                    (no model calls).
-    conversation  - runs the whole conversation through the class and prints the
-                    finished notes, a summary, and the Groq usage.
-    both          - first "functions", then "conversation" (default).
-
-Data:
-    --source sample  - a small hand-written conversation of 8 turns (default; cheap)
-    --source locomo  - the first --turns turns of one LoCoMo development conversation
-                       (needs the splits: python -m data.make_splits)
+Two sources of data:
+    --source sample       a small hand-written chat of 8 turns with 2 updates
+                          (default; cheap). Prints every note and checks the
+                          2 expected replacements.
+    --source longmemeval  the LongMemEval knowledge-update development questions.
+                          Uses only the turns the benchmark marks as holding the
+                          answer (the old value and the new value). Prints one line
+                          per question and the stage result.
 
 Run it from the project folder, for example:
 
     python -m graph.test \
-        --part notes \
         --source sample
 
     python -m graph.test \
-        --part notes \
-        --source locomo \
-        --turns 30 \
-        --check conversation
+        --source longmemeval \
+        --compare-with shared_mentions
 
-Notes are saved in results/graph/. Rerunning the same command continues from the
-first unfinished turn; add --fresh to start again.
+Everything is saved in results/graph/. Notes are made once and reused, so a
+second run (for example with --compare-with all_notes) costs only the outdated
+check. With --source longmemeval, rerunning the same command continues from the
+first unfinished question; add --fresh to check every question again.
 """
 
 import argparse
+import copy
 import json
+
+from tqdm import tqdm
 
 import config
 from data.benchmark_format import load_split
 from data.benchmark_format import make_turn
 from graph.note_extractor import NoteExtractor
+from graph.outdated_note_checker import OutdatedNoteChecker
 from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
 
 
 # ------------------------------------------------------------------
-# A small hand-written conversation (the default test data)
+# The small hand-written chat (the default test data)
 # ------------------------------------------------------------------
-# Written in the LoCoMo style: two friends chatting. It has:
-#   - small talk with nothing to remember (turns 0 and 2),
-#   - one fact per turn (turn 1),
-#   - a turn that only makes sense with the turn before it ("He's a golden retriever"),
-#   - one turn of each note type: fact, preference, project, setup.
-SAMPLE_SESSION_DATE = "8 May, 2023"
-SAMPLE_MESSAGES = [
-    ("Caroline", "Hey Mel! Long time no see. How have you been?"),
-    ("Melanie", "Hi Caroline! Great news: last week I adopted a puppy. His name is Max."),
-    ("Caroline", "Aww, that's lovely! What breed is he?"),
-    ("Melanie", "He's a golden retriever. We took him camping at the lake with the kids last weekend and he loved it."),
-    ("Caroline", "That sounds so fun. I've been busy with my counseling course. I want to work as a school counselor."),
-    ("Melanie", "You'd be great at that! Are you still going to the support group on Tuesdays?"),
-    ("Caroline", "Yes, every Tuesday, it really helps me. I also bought a MacBook Air for my course notes."),
-    ("Melanie", "Nice! These days I prefer painting to screens. Yesterday I painted a sunset at the beach."),
+# Two sessions, six weeks apart. Two facts change between them:
+#   turn 1 "no pets"               -> turn 5 "adopted a puppy"
+#   turn 2 "old Windows laptop"    -> turn 6 "replaced it with a MacBook Air"
+# Turn 7 adds a detail but changes nothing, so turn 3 must stay current.
+SAMPLE_SESSIONS = [
+    ("8 May, 2023", [
+        ("Caroline", "Hey Mel! Do you have any pets yet?"),
+        ("Melanie", "Not yet, I have no pets. The kids keep asking for a dog though."),
+        ("Caroline", "I'm studying on my old Windows laptop these days. It's so slow."),
+        ("Melanie", "I love painting landscapes on weekends, it calms me down."),
+    ]),
+    ("20 June, 2023", [
+        ("Caroline", "Hi Mel! Any news since last month?"),
+        ("Melanie", "Big news: we adopted a puppy! His name is Max."),
+        ("Caroline", "So cute! I finally replaced my Windows laptop with a MacBook Air."),
+        ("Melanie", "Nice! I also painted a sunset at the beach last weekend."),
+    ]),
 ]
+
+# The replacements we expect, as (turn of the old note, turn of the new note).
+EXPECTED_REPLACEMENTS = [(1, 5), (2, 6)]
 
 
 def make_sample_turns():
-    """Build the hand-written sample conversation as turns in the common format.
+    """Build the hand-written chat as turns in the common format.
 
     Args:
         None.
 
     Returns:
-        list of dict: 8 turns (see data/benchmark_format.py, make_turn), all in
-            session 0, dated SAMPLE_SESSION_DATE.
+        list of dict: 8 turns (see data/benchmark_format.py, make_turn) in two
+            sessions with different dates.
 
     Example:
         turns = make_sample_turns()
-        # turns[1]["text"] -> "Hi Caroline! Great news: last week I adopted a puppy. ..."
+        # turns[5]["text"] -> "Big news: we adopted a puppy! His name is Max."
     """
     turns = []
-    for turn_number, (speaker, text) in enumerate(SAMPLE_MESSAGES):
-        turn = make_turn(
-            turn_number=turn_number,
-            session_number=0,
-            session_id="session_1",
-            session_date=SAMPLE_SESSION_DATE,
-            speaker=speaker,
-            text=text,
-        )
-        turns.append(turn)
+    turn_number = 0
+    for session_number, (session_date, messages) in enumerate(SAMPLE_SESSIONS):
+        for speaker, text in messages:
+            turn = make_turn(
+                turn_number=turn_number,
+                session_number=session_number,
+                session_id=f"session_{session_number + 1}",
+                session_date=session_date,
+                speaker=speaker,
+                text=text,
+            )
+            turns.append(turn)
+            turn_number = turn_number + 1
     return turns
 
 
-def load_turns(arguments):
-    """Get the turns to test with: the sample conversation, or the start of a LoCoMo one.
-
-    Args:
-        arguments (argparse.Namespace): The terminal settings (see parse_arguments).
-            Uses source, turns and conversation_index.
-
-    Returns:
-        tuple: Two values.
-            - turns (list of dict): the turns, in order (common format).
-            - conversation_name (str): a short name used in the saved file name,
-              for example "sample" or "locomo_conv-26_first30".
-
-    Raises:
-        FileNotFoundError: With --source locomo, if the LoCoMo splits were not made yet.
-        SystemExit: If --conversation-index is larger than the number of conversations.
-
-    Example:
-        turns, conversation_name = load_turns(arguments)
-    """
-    if arguments.source == "sample":
-        return make_sample_turns(), "sample"
-
-    # LoCoMo: take one development conversation and keep its first turns.
-    dev_conversations = load_split("locomo", "dev")
-    if arguments.conversation_index >= len(dev_conversations):
-        raise SystemExit(
-            f"--conversation-index {arguments.conversation_index} is too large: "
-            f"the LoCoMo development split has {len(dev_conversations)} conversations "
-            f"(use 0 to {len(dev_conversations) - 1})."
-        )
-
-    conversation = dev_conversations[arguments.conversation_index]
-    turns = conversation["turns"][:arguments.turns]
-    conversation_name = f"locomo_{conversation['conversation_id']}_first{len(turns)}"
-    return turns, conversation_name
-
-
 # ------------------------------------------------------------------
-# Printing helpers
+# Small helpers
 # ------------------------------------------------------------------
-def print_section_title(title):
-    """Print a clear section title, so each part of the output is easy to find.
+def load_json_file(file_path, default_value):
+    """Read a JSON file, or return a default value if it does not exist yet.
 
     Args:
-        title (str): The title text.
+        file_path (pathlib.Path): The file to read.
+        default_value: What to return if the file does not exist (for example {}).
+
+    Returns:
+        The file content, or default_value.
+
+    Example:
+        saved_results = load_json_file(results_path, {})
+    """
+    if not file_path.exists():
+        return default_value
+    with open(file_path, "r", encoding="utf-8") as file:
+        return json.load(file)
+
+
+def save_json_file(file_path, content):
+    """Write content to a JSON file, making the folder if needed.
+
+    Args:
+        file_path (pathlib.Path): Where to write.
+        content: Anything that can be written as JSON.
 
     Returns:
         None.
 
     Example:
-        print_section_title("1. The conversation")
+        save_json_file(config.GRAPH_RESULTS_FOLDER / "test.json", {"a": 1})
     """
-    print()
-    print("=" * 78)
-    print(title)
-    print("=" * 78)
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(file_path, "w", encoding="utf-8") as file:
+        json.dump(content, file, indent=2, ensure_ascii=False)
 
 
-def print_returned_value(function_name, returned_value):
-    """Print what a function returned, as readable JSON.
+def find_replaced_pairs(notes):
+    """List every (old note, newer note) pair, using the replaced_by key.
 
     Args:
-        function_name (str): The function's name, for the label.
-        returned_value: Anything that can be written as JSON (dict, list, str, None).
+        notes (list of dict): Checked notes (from OutdatedNoteChecker.check_all_notes).
 
     Returns:
-        None.
+        list of tuple: (old_note, new_note) pairs, in the order of the old notes.
 
     Example:
-        print_returned_value("_parse_reply", [{"type": "fact"}])
-        # prints:  -> _parse_reply returned:
-        #          [ { "type": "fact" } ]
+        pairs = find_replaced_pairs(notes)
+        # pairs[0][0]["text"] -> "Melanie has no pets."
+        # pairs[0][1]["text"] -> "Melanie adopted a puppy named Max."
     """
-    print(f"  -> {function_name} returned:")
-    returned_text = json.dumps(returned_value, indent=2, ensure_ascii=False)
-    for line in returned_text.split("\n"):
-        print(f"     {line}")
-
-
-def print_conversation(turns):
-    """Print every turn of the conversation, one per line.
-
-    Args:
-        turns (list of dict): The turns (common format).
-
-    Returns:
-        None.
-
-    Example:
-        print_conversation(make_sample_turns())
-        # [turn 0] Caroline: Hey Mel! Long time no see. How have you been?
-    """
-    print(f"{len(turns)} turns, first date: {turns[0]['session_date']}")
-    print()
-    for turn in turns:
-        print(f"  [turn {turn['turn_number']}] {turn['speaker']}: {turn['text']}")
-
-
-def print_notes_table(notes):
-    """Print every note as one row: turn, type, text and mentions.
-
-    Args:
-        notes (list of dict): Finished notes (see NoteExtractor._make_note).
-
-    Returns:
-        None.
-
-    Example:
-        print_notes_table(notes)
-        #  Turn  Type        Note                                  Mentions
-        #     1  fact        Melanie adopted a puppy named Max.    Melanie, Max
-    """
-    if len(notes) == 0:
-        print("  (no notes)")
-        return
-
-    print(f"  {'Turn':>4}  {'Type':<10}  {'Note':<55}  Mentions")
-    print(f"  {'-' * 4}  {'-' * 10}  {'-' * 55}  {'-' * 20}")
+    # Look up notes by their id.
+    note_by_id = {}
     for note in notes:
-        note_text = note["text"]
-        if len(note_text) > 55:
-            note_text = note_text[:52] + "..."
-        mentions_text = ", ".join(note["mentions"])
-        print(f"  {note['turn_number']:>4}  {note['note_type']:<10}  {note_text:<55}  {mentions_text}")
+        note_by_id[note["note_id"]] = note
+
+    pairs = []
+    for note in notes:
+        if note["status"] == "OLD":
+            new_note = note_by_id[note["replaced_by"]]
+            pairs.append((note, new_note))
+    return pairs
 
 
-def print_notes_summary(note_extractor, notes, turns):
-    """Print counts: notes per type, turns with no notes, helper calls and problems.
+def shorten(text, length):
+    """Cut a text to a given length for printing, adding "..." if it was longer.
 
     Args:
-        note_extractor (NoteExtractor): The extractor that made the notes (for its counters).
-        notes (list of dict): All finished notes.
-        turns (list of dict): All turns of the conversation.
+        text (str): Any text.
+        length (int): The most characters to keep. Must be 4 or more.
+
+    Returns:
+        str: The text, at most `length` characters long.
+
+    Example:
+        shorten("Melanie adopted a puppy named Max.", 20)  # -> "Melanie adopted a..."
+    """
+    if len(text) <= length:
+        return text
+    return text[:length - 3] + "..."
+
+
+def print_pairs(pairs, indent):
+    """Print each replaced pair as two lines: the OLD note, then the note that replaced it.
+
+    Args:
+        pairs (list of tuple): (old_note, new_note) pairs from find_replaced_pairs.
+        indent (str): Spaces put before every line.
 
     Returns:
         None.
 
     Example:
-        print_notes_summary(note_extractor, notes, turns)
-        # Notes: 7 (fact 3, preference 2, project 1, setup 1)
+        print_pairs(pairs, "  ")
+        #   OLD  turn 1: Melanie has no pets.
+        #    ->  turn 5: Melanie adopted a puppy named Max.
     """
-    # Count the notes of each type.
-    count_per_type = {}
-    for note_type in config.NOTE_TYPES:
-        count_per_type[note_type] = 0
-    for note in notes:
-        count_per_type[note["note_type"]] = count_per_type[note["note_type"]] + 1
-
-    type_counts_text = []
-    for note_type in config.NOTE_TYPES:
-        type_counts_text.append(f"{note_type} {count_per_type[note_type]}")
-
-    # Find the turns that gave no note (small talk, or a missed note).
-    turn_numbers_with_notes = []
-    for note in notes:
-        if note["turn_number"] not in turn_numbers_with_notes:
-            turn_numbers_with_notes.append(note["turn_number"])
-
-    turn_numbers_without_notes = []
-    for turn in turns:
-        if turn["turn_number"] not in turn_numbers_with_notes:
-            turn_numbers_without_notes.append(turn["turn_number"])
-
-    print(f"  Notes: {len(notes)} ({', '.join(type_counts_text)})")
-    print(f"  Turns with no note: {len(turn_numbers_without_notes)} of {len(turns)} -> {turn_numbers_without_notes}")
-    print(f"  Helper calls in this run: {note_extractor.number_of_helper_calls}")
-    print(f"  Unreadable replies: {note_extractor.number_of_unreadable_replies}")
-    print(f"  Dropped broken notes: {note_extractor.number_of_dropped_notes}")
+    for old_note, new_note in pairs:
+        print(f"{indent}OLD  turn {old_note['turn_number']}: {shorten(old_note['text'], 90)}")
+        print(f"{indent} ->  turn {new_note['turn_number']}: {shorten(new_note['text'], 90)}")
 
 
 # ------------------------------------------------------------------
-# Check 1: every function, one by one
+# Source 1: the hand-written chat
 # ------------------------------------------------------------------
-def check_note_functions_one_by_one(note_extractor, turns, test_turn_position):
-    """Call every NoteExtractor function on ONE turn, one at a time, and print each result.
-
-    Order:
-        1. _build_prompt
-        2. _ask_helper_model          (1 helper call)
-        3. _parse_reply
-        4. _clean_note                (for each raw note)
-        5. _make_note                 (for each kept note)
-        6. _parse_reply and _clean_note on hand-made broken replies (no model calls)
-        7. extract_notes_from_turn    (the public function doing steps 1 to 5; 1 helper call)
+def run_sample(groq_client, arguments):
+    """Make notes for the hand-written chat, mark outdated notes and print the result.
 
     Args:
-        note_extractor (NoteExtractor): The extractor to test.
-        turns (list of dict): The conversation turns.
-        test_turn_position (int): Which turn to test (position in the list, from 0).
-            Must be smaller than len(turns).
+        groq_client (GroqClient): The shared Groq client.
+        arguments (argparse.Namespace): The terminal settings (compare_with, verbose).
 
     Returns:
-        None. Everything is printed.
+        None. Everything is printed, and the checked notes are saved.
 
     Raises:
         AllKeysUsedUpError: If every Groq key is used up for today.
 
     Example:
-        check_note_functions_one_by_one(note_extractor, turns, test_turn_position=3)
+        run_sample(groq_client, arguments)
     """
-    test_turn = turns[test_turn_position]
-    previous_turns = turns[:test_turn_position]
-    print(f"Test turn: [turn {test_turn['turn_number']}] {test_turn['speaker']}: {test_turn['text']}")
+    turns = make_sample_turns()
+    notes_path = config.GRAPH_RESULTS_FOLDER / "notes_sample_updates.json"
+    checked_path = config.GRAPH_RESULTS_FOLDER / f"checked_notes_sample_{arguments.compare_with}.json"
+    print(f"Source: sample chat ({len(turns)} turns) | compare with: {arguments.compare_with}")
+    print()
 
-    # Step 1: build the prompt.
-    print("\n--- Step 1: _build_prompt(turn, previous_turns)")
-    prompt_text = note_extractor._build_prompt(test_turn, previous_turns)
+    # Step 1: make the notes (Stage 1). Saved notes are reused.
+    note_extractor = NoteExtractor(groq_client, verbose=arguments.verbose)
+    notes = note_extractor.extract_notes_from_conversation(turns, save_path=notes_path)
 
-    # Step 2: ask the helper model.
-    print("\n--- Step 2: _ask_helper_model(prompt_text)")
-    reply_text = note_extractor._ask_helper_model(prompt_text)
-    print_returned_value("_ask_helper_model", reply_text)
+    # Step 2: mark outdated notes (Stage 2), on a copy so the saved notes stay unchanged.
+    checker = OutdatedNoteChecker(groq_client, verbose=arguments.verbose, compare_with=arguments.compare_with)
+    checked_notes = checker.check_all_notes(copy.deepcopy(notes))
+    save_json_file(checked_path, checked_notes)
 
-    # Step 3: read the reply.
-    print("\n--- Step 3: _parse_reply(reply_text)")
-    raw_notes = note_extractor._parse_reply(reply_text)
-    print_returned_value("_parse_reply", raw_notes)
+    # Step 3: print every note with its status.
+    print()
+    print(f"  {'Turn':>4}  {'Status':<7}  Note")
+    print(f"  {'-' * 4}  {'-' * 7}  {'-' * 60}")
+    for note in checked_notes:
+        print(f"  {note['turn_number']:>4}  {note['status']:<7}  {note['text']}")
 
-    # Step 4: check each raw note.
-    print("\n--- Step 4: _clean_note(raw_note), once per raw note")
-    cleaned_notes = []
-    for raw_note in raw_notes:
-        cleaned_note = note_extractor._clean_note(raw_note)
-        print_returned_value("_clean_note", cleaned_note)
-        if cleaned_note is not None:
-            cleaned_notes.append(cleaned_note)
+    # Step 4: compare with the expected replacements.
+    found_pairs = []
+    for old_note, new_note in find_replaced_pairs(checked_notes):
+        found_pairs.append((old_note["turn_number"], new_note["turn_number"]))
 
-    # Step 5: add the pointer and other details.
-    print("\n--- Step 5: _make_note(cleaned_note, turn, note_number), once per kept note")
-    for note_position, cleaned_note in enumerate(cleaned_notes):
-        finished_note = note_extractor._make_note(cleaned_note, test_turn, note_position + 1)
-        print_returned_value("_make_note", finished_note)
+    number_found = 0
+    for expected_pair in EXPECTED_REPLACEMENTS:
+        if expected_pair in found_pairs:
+            number_found = number_found + 1
 
-    # Step 6: hand-made broken replies, to check the reply reader without model calls.
-    print("\n--- Step 6: _parse_reply and _clean_note on hand-made broken input (no model calls)")
-    broken_replies = [
-        'Sure! Here are the notes:\n```json\n{"notes": [{"type": "fact", "text": "Mel has a dog.", "mentions": ["Mel"]}]}\n```',
-        "I could not find anything.",
-        '{"notes": [ {"type": "fact", "text": "missing end" ',
-        '{"notes": []}',
-    ]
-    for broken_reply in broken_replies:
-        print(f"\n  input reply: {broken_reply!r}")
-        parsed_notes = note_extractor._parse_reply(broken_reply)
-        print_returned_value("_parse_reply", parsed_notes)
+    number_wrong = 0
+    for found_pair in found_pairs:
+        if found_pair not in EXPECTED_REPLACEMENTS:
+            number_wrong = number_wrong + 1
 
-    broken_notes = [
-        {"type": "Fact ", "text": " Mel has a dog. ", "mentions": ["Mel", "mel", " dog "]},
-        {"type": "opinion", "text": "Unknown type.", "mentions": ["Mel"]},
-        {"type": "fact", "text": "", "mentions": ["Mel"]},
-        {"type": "fact", "text": "No mentions.", "mentions": []},
-        "just a string",
-    ]
-    for broken_note in broken_notes:
-        print(f"\n  input note: {broken_note!r}")
-        cleaned_note = note_extractor._clean_note(broken_note)
-        print_returned_value("_clean_note", cleaned_note)
-
-    # Step 7: the public function, which runs steps 1 to 5 by itself.
-    print("\n--- Step 7: extract_notes_from_turn(turn, previous_turns)  (public; steps 1-5 together)")
-    turn_notes = note_extractor.extract_notes_from_turn(test_turn, previous_turns)
-    print_returned_value("extract_notes_from_turn", turn_notes)
+    print()
+    print(f"Expected replacements found: {number_found} of {len(EXPECTED_REPLACEMENTS)} | wrong OLD marks: {number_wrong}")
+    print(
+        f"Helper calls for the outdated check: {checker.number_of_helper_calls} "
+        f"({checker.number_of_skipped_notes} of {len(checked_notes)} notes needed no call)"
+    )
+    print(f"Saved: {config.show_path(checked_path)}")
 
 
 # ------------------------------------------------------------------
-# Check 2: the whole conversation
+# Source 2: LongMemEval knowledge-update questions
 # ------------------------------------------------------------------
-def check_notes_on_conversation(note_extractor, turns, save_path, start_fresh):
-    """Run the whole conversation through NoteExtractor and print the notes and a summary.
+def load_knowledge_update_questions(number_of_questions):
+    """Load the knowledge-update development questions of LongMemEval-S.
+
+    Abstention questions (no real answer) are left out.
 
     Args:
-        note_extractor (NoteExtractor): The extractor to test.
-        turns (list of dict): The conversation turns.
-        save_path (pathlib.Path): Where the notes are saved (and resumed from).
-        start_fresh (bool): If True, ignore saved notes and start from the first turn.
+        number_of_questions (int): How many to keep, from the start. 0 = all.
 
     Returns:
-        None. Everything is printed, and the notes are saved to save_path.
+        list of tuple: (conversation, question) pairs, in the common format.
 
     Raises:
-        AllKeysUsedUpError: If every Groq key is used up for today (notes so far are saved).
+        FileNotFoundError: If the splits were not made yet (python -m data.make_splits).
 
     Example:
-        check_notes_on_conversation(note_extractor, turns, save_path, start_fresh=False)
+        questions = load_knowledge_update_questions(5)
     """
-    notes = note_extractor.extract_notes_from_conversation(turns, save_path, start_fresh)
+    print("Loading the LongMemEval-S development split...")
+    dev_conversations = load_split("longmemeval_s", "dev")
+
+    selected = []
+    for conversation in dev_conversations:
+        question = conversation["questions"][0]
+        if question["question_type"] != "knowledge-update":
+            continue
+        if question["is_abstention"]:
+            continue
+        selected.append((conversation, question))
+
+    if number_of_questions > 0:
+        selected = selected[:number_of_questions]
+    return selected
+
+
+def get_evidence_turns(conversation, question):
+    """Return the turns the benchmark marks as holding the answer, in order.
+
+    Args:
+        conversation (dict): One conversation (common format).
+        question (dict): Its question.
+
+    Returns:
+        list of dict: The marked turns. Empty if the benchmark marks only whole
+            sessions (then the question is skipped).
+
+    Example:
+        evidence_turns = get_evidence_turns(conversation, question)
+        # usually 2 turns: the old value and the new value
+    """
+    if question["evidence_source"] != "marked_turns":
+        return []
+
+    evidence_turns = []
+    for turn_number in sorted(question["evidence_turn_numbers"]):
+        evidence_turns.append(conversation["turns"][turn_number])
+    return evidence_turns
+
+
+def make_notes_for_turns(note_extractor, turns):
+    """Make the notes for a few turns, one turn at a time (no progress bar).
+
+    Args:
+        note_extractor (NoteExtractor): The Stage 1 extractor.
+        turns (list of dict): The turns, in order.
+
+    Returns:
+        list of dict: All notes, in turn order.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today.
+
+    Example:
+        notes = make_notes_for_turns(note_extractor, evidence_turns)
+    """
+    all_notes = []
+    for position, turn in enumerate(turns):
+        previous_turns = turns[:position]
+        turn_notes = note_extractor.extract_notes_from_turn(turn, previous_turns)
+        for note in turn_notes:
+            all_notes.append(note)
+    return all_notes
+
+
+def score_question(checked_notes, evidence_turns):
+    """Decide if the question passed: an older note was marked OLD by a note from the newest turn.
+
+    Args:
+        checked_notes (list of dict): Notes after OutdatedNoteChecker.
+        evidence_turns (list of dict): The marked turns, in order.
+
+    Returns:
+        bool: True if at least one note was replaced by a note from the last
+            (newest) evidence turn.
+
+    Example:
+        passed = score_question(checked_notes, evidence_turns)
+    """
+    newest_turn_number = evidence_turns[-1]["turn_number"]
+    for old_note, new_note in find_replaced_pairs(checked_notes):
+        if new_note["turn_number"] == newest_turn_number:
+            return True
+    return False
+
+
+def run_longmemeval(groq_client, arguments):
+    """Run the outdated check on the LongMemEval knowledge-update questions and print the stage result.
+
+    For each question: make notes from its marked turns (saved and reused), mark
+    outdated notes, score it, print one line, and save. Finished questions are
+    skipped on a rerun (unless --fresh).
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        arguments (argparse.Namespace): The terminal settings (questions,
+            compare_with, fresh, show_pairs, verbose).
+
+    Returns:
+        None. Everything is printed and saved.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (progress is saved).
+
+    Example:
+        run_longmemeval(groq_client, arguments)
+    """
+    notes_path = config.GRAPH_RESULTS_FOLDER / "notes_longmemeval_knowledge_update.json"
+    results_path = config.GRAPH_RESULTS_FOLDER / f"outdated_longmemeval_{arguments.compare_with}.json"
+
+    questions = load_knowledge_update_questions(arguments.questions)
+    print(f"Source: {len(questions)} knowledge-update questions | compare with: {arguments.compare_with}")
+    print()
+
+    # Load saved notes (shared by both compare modes) and saved results.
+    saved_notes = load_json_file(notes_path, {})
+    saved_results = {}
+    if not arguments.fresh:
+        saved_results = load_json_file(results_path, {})
+
+    note_extractor = NoteExtractor(groq_client, verbose=arguments.verbose)
+    checker = OutdatedNoteChecker(groq_client, verbose=arguments.verbose, compare_with=arguments.compare_with)
+
+    progress_bar = tqdm(questions, desc="Questions", unit="question")
+    for position, (conversation, question) in enumerate(progress_bar, start=1):
+        question_id = question["question_id"]
+        label = f"[{position:>2}/{len(questions)}] {question_id:<12}"
+
+        # Skip questions finished in an earlier run.
+        if question_id in saved_results:
+            continue
+
+        # Questions without at least 2 marked turns cannot show an update.
+        evidence_turns = get_evidence_turns(conversation, question)
+        if len(evidence_turns) < 2:
+            saved_results[question_id] = {"skipped": True}
+            save_json_file(results_path, saved_results)
+            tqdm.write(f"  {label}  SKIP  (fewer than 2 marked turns)")
+            continue
+
+        # Step 1: make the notes, or reuse the saved ones.
+        if question_id not in saved_notes:
+            saved_notes[question_id] = make_notes_for_turns(note_extractor, evidence_turns)
+            save_json_file(notes_path, saved_notes)
+
+        # Step 2: mark outdated notes on a copy, counting the helper calls.
+        calls_before = checker.number_of_helper_calls
+        checked_notes = checker.check_all_notes(copy.deepcopy(saved_notes[question_id]), show_progress_bar=False)
+        check_calls = checker.number_of_helper_calls - calls_before
+
+        # Step 3: score and save.
+        passed = score_question(checked_notes, evidence_turns)
+        pairs = find_replaced_pairs(checked_notes)
+        saved_results[question_id] = {
+            "skipped": False,
+            "question": question["question"],
+            "correct_answer": question["answer"],
+            "passed": passed,
+            "number_of_evidence_turns": len(evidence_turns),
+            "number_of_notes": len(checked_notes),
+            "number_of_old_marks": len(pairs),
+            "check_helper_calls": check_calls,
+            "checked_notes": checked_notes,
+        }
+        save_json_file(results_path, saved_results)
+
+        # Step 4: one short line per question.
+        status_text = "OK  " if passed else "MISS"
+        tqdm.write(f"  {label}  {status_text}  {len(checked_notes):>2} notes, {len(pairs)} OLD  | answer: {shorten(question['answer'], 40)}")
+        if arguments.show_pairs:
+            print_pairs(pairs, "        ")
+
+    progress_bar.close()
+    print_longmemeval_result(saved_results, questions, arguments.compare_with, results_path)
+
+
+def print_longmemeval_result(saved_results, questions, compare_with, results_path):
+    """Print the stage result from the saved results (so a resumed run counts everything).
+
+    Args:
+        saved_results (dict): Results per question id (from run_longmemeval).
+        questions (list of tuple): The (conversation, question) pairs of this run.
+        compare_with (str): "shared_mentions" or "all_notes" (only for the title).
+        results_path (pathlib.Path): Where the results are saved.
+
+    Returns:
+        None.
+
+    Example:
+        print_longmemeval_result(saved_results, questions, "shared_mentions", results_path)
+    """
+    number_checked = 0
+    number_passed = 0
+    number_skipped = 0
+    total_old_marks = 0
+    total_check_calls = 0
+    total_evidence_turns = 0
+
+    for conversation, question in questions:
+        result = saved_results.get(question["question_id"])
+        if result is None:
+            continue
+        if result["skipped"]:
+            number_skipped = number_skipped + 1
+            continue
+
+        number_checked = number_checked + 1
+        if result["passed"]:
+            number_passed = number_passed + 1
+        total_old_marks = total_old_marks + result["number_of_old_marks"]
+        total_check_calls = total_check_calls + result["check_helper_calls"]
+        total_evidence_turns = total_evidence_turns + result["number_of_evidence_turns"]
 
     print()
-    print("All notes:")
-    print_notes_table(notes)
-    print()
-    print("Summary:")
-    print_notes_summary(note_extractor, notes, turns)
-    print(f"  Saved to: {config.show_path(save_path)}")
+    if number_checked == 0:
+        print("No question checked yet.")
+        return
+
+    print(f"Result (compare with: {compare_with})")
+    print(f"  Older version marked OLD by the newest note: {number_passed} of {number_checked} ({100 * number_passed / number_checked:.0f}%)")
+    print(f"  OLD marks per question: {total_old_marks / number_checked:.1f}")
+    print(f"  Outdated-check helper calls per turn: {total_check_calls / total_evidence_turns:.2f}")
+    print(f"  Skipped (fewer than 2 marked turns): {number_skipped}")
+    print(f"  Saved: {config.show_path(results_path)}")
 
 
 # ------------------------------------------------------------------
@@ -402,63 +527,47 @@ def parse_arguments():
         None. Reads the terminal arguments.
 
     Returns:
-        argparse.Namespace: The chosen settings: part, source, turns,
-            conversation_index, check, test_turn, fresh and quiet.
+        argparse.Namespace: source, compare_with, questions, fresh, show_pairs, verbose.
 
     Example:
-        python -m graph.test --part notes --source sample --check functions
+        python -m graph.test --source longmemeval --questions 5
     """
-    parser = argparse.ArgumentParser(
-        description="Graph memory test: send a conversation in and print what every function does."
-    )
-    parser.add_argument(
-        "--part",
-        choices=["notes"],
-        default="notes",
-        help="Which part to test. notes = Stage 1 NoteExtractor. (Default: notes)",
-    )
+    parser = argparse.ArgumentParser(description="Phase 3, Stage 2 test: marking outdated notes.")
     parser.add_argument(
         "--source",
-        choices=["sample", "locomo"],
+        choices=["sample", "longmemeval"],
         default=config.GRAPH_TEST_DEFAULT_SOURCE,
-        help=f"sample = 8 hand-written turns; locomo = the start of one LoCoMo dev conversation. "
-             f"(Default: {config.GRAPH_TEST_DEFAULT_SOURCE})",
+        help=f"sample = 8 hand-written turns with 2 updates; longmemeval = the knowledge-update "
+             f"development questions. (Default: {config.GRAPH_TEST_DEFAULT_SOURCE})",
     )
     parser.add_argument(
-        "--turns",
+        "--compare-with",
+        choices=["shared_mentions", "all_notes"],
+        default=config.OUTDATED_COMPARE_WITH,
+        help=f"Which older notes a new note is compared with: only notes sharing a mention "
+             f"(borrowed idea 2), or all notes. (Default: {config.OUTDATED_COMPARE_WITH})",
+    )
+    parser.add_argument(
+        "--questions",
         type=int,
-        default=config.GRAPH_TEST_DEFAULT_TURNS,
-        help=f"How many LoCoMo turns to use (only with --source locomo). (Default: {config.GRAPH_TEST_DEFAULT_TURNS})",
-    )
-    parser.add_argument(
-        "--conversation-index",
-        type=int,
-        default=0,
-        help="Which LoCoMo development conversation to use, counting from 0 (only with --source locomo). (Default: 0)",
-    )
-    parser.add_argument(
-        "--check",
-        choices=["functions", "conversation", "both"],
-        default="both",
-        help="functions = every function one by one on one turn; conversation = the whole "
-             "conversation; both = first functions, then conversation. (Default: both)",
-    )
-    parser.add_argument(
-        "--test-turn",
-        type=int,
-        default=3,
-        help="Which turn the 'functions' check uses (position in the list, from 0). "
-             "Turn 3 of the sample needs the turn before it to understand 'He'. (Default: 3)",
+        default=config.OUTDATED_TEST_DEFAULT_QUESTIONS,
+        help=f"How many knowledge-update questions to use (only with --source longmemeval). "
+             f"0 = all. (Default: {config.OUTDATED_TEST_DEFAULT_QUESTIONS})",
     )
     parser.add_argument(
         "--fresh",
         action="store_true",
-        help="Ignore saved notes and start again from the first turn.",
+        help="Check every question again (saved notes are still reused).",
     )
     parser.add_argument(
-        "--quiet",
+        "--show-pairs",
         action="store_true",
-        help="Do not print every function's steps (only the results tables).",
+        help="Under each question, print each OLD note and the note that replaced it.",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Print what every function receives and returns.",
     )
     return parser.parse_args()
 
@@ -467,7 +576,7 @@ def parse_arguments():
 # Main
 # ------------------------------------------------------------------
 def main():
-    """Load the turns, make the classes and run the chosen checks.
+    """Run the chosen test. A stop because all keys are used up loses no saved progress.
 
     Args:
         None. Reads the terminal arguments.
@@ -476,45 +585,19 @@ def main():
         None.
 
     Example:
-        python -m graph.test --part notes
+        python -m graph.test --source sample
     """
     arguments = parse_arguments()
-
-    # Step 1: load the conversation.
-    print_section_title("1. The conversation")
-    turns, conversation_name = load_turns(arguments)
-    print_conversation(turns)
-
-    if arguments.test_turn >= len(turns):
-        raise SystemExit(f"--test-turn {arguments.test_turn} is too large: there are {len(turns)} turns.")
-
-    # Step 2: make the Groq client and the class being tested.
-    print_section_title("2. Getting ready")
     groq_client = GroqClient()
-    note_extractor = NoteExtractor(groq_client, verbose=not arguments.quiet)
-    save_path = config.GRAPH_RESULTS_FOLDER / f"notes_{conversation_name}.json"
-    print(f"Helper model: {config.HELPER_MODEL_NAME}")
-    print(f"Earlier turns shown with each turn: {note_extractor.context_turns_before}")
-    print(f"Notes file: {config.show_path(save_path)}")
 
-    # Step 3: run the chosen checks. Progress is saved after every turn, so a stop
-    # because of used-up keys loses nothing.
     try:
-        if arguments.check in ["functions", "both"]:
-            print_section_title("3. Every NoteExtractor function, one by one")
-            check_note_functions_one_by_one(note_extractor, turns, arguments.test_turn)
-
-        if arguments.check in ["conversation", "both"]:
-            print_section_title("4. The whole conversation")
-            check_notes_on_conversation(note_extractor, turns, save_path, arguments.fresh)
-
+        if arguments.source == "sample":
+            run_sample(groq_client, arguments)
+        else:
+            run_longmemeval(groq_client, arguments)
     except AllKeysUsedUpError as error:
         print()
         print(error)
-
-    # Step 4: Groq usage for this run.
-    print_section_title("Groq usage")
-    groq_client.print_usage_summary()
 
 
 if __name__ == "__main__":

@@ -151,17 +151,24 @@ python -m harness.plain_model \
 
 ### Graph memory test (Phase 3, branch graph-memory)
 
-Sends a conversation in and prints what every function does, one step at a time:
+Stage 2 (marking outdated notes). A small hand-written chat with 2 updates:
 
 ```bash
 python -m graph.test \
-    --part notes \
     --source sample
 ```
 
-Use `--source locomo --turns 30` for real LoCoMo data, `--check functions` or
-`--check conversation` to run one check only, and `--quiet` to hide the step-by-step lines.
-Notes are saved in `results/graph/`.
+The stage result, on the LongMemEval knowledge-update development questions:
+
+```bash
+python -m graph.test \
+    --source longmemeval \
+    --compare-with shared_mentions
+```
+
+Use `--compare-with all_notes` to compare without borrowed idea 2, `--questions 5` for a
+quick try, `--show-pairs` to see each OLD note and its replacement, and `--verbose` to see
+every function's steps. Everything is saved in `results/graph/`.
 
 To print the current default settings:
 

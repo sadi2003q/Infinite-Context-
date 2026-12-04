@@ -266,12 +266,23 @@ NOTE_CONTEXT_TURNS_BEFORE = 2
 NOTE_MAX_MENTIONS = 5
 
 # Graph test script (python -m graph.test): default data.
-#   "sample" - a small hand-written conversation of 8 turns (fast, cheap)
-#   "locomo" - the first turns of one LoCoMo development conversation
+#   "sample"      - a small hand-written conversation of 8 turns with 2 updates (fast, cheap)
+#   "longmemeval" - the LongMemEval knowledge-update development questions
 GRAPH_TEST_DEFAULT_SOURCE = "sample"
 
-# How many LoCoMo turns the graph test uses by default (only with --source locomo).
-GRAPH_TEST_DEFAULT_TURNS = 30
+# Stage 2, marking outdated notes (graph/outdated_note_checker.py):
+# which older notes a new note is compared with.
+#   "shared_mentions" - only notes that share a mention (same person or thing) with
+#                       the new note (borrowed idea 2: fewer helper calls)
+#   "all_notes"       - every current note from earlier turns (for comparison)
+OUTDATED_COMPARE_WITH = "shared_mentions"
+
+# The most older notes sent to the helper model in one call (the most recent are kept).
+OUTDATED_MAX_OLDER_NOTES = 15
+
+# Graph test with --source longmemeval: how many knowledge-update development
+# questions to use. 0 = all of them.
+OUTDATED_TEST_DEFAULT_QUESTIONS = 0
 
 # Long texts (prompts, model replies) are cut to this many characters when the
 # graph classes print what they are doing, so the terminal stays readable.
