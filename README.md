@@ -151,12 +151,15 @@ python -m harness.plain_model \
 
 ### Graph memory test (Phase 3, branch graph-memory)
 
-Stage 2 (marking outdated notes). A small hand-written chat with 2 updates:
+A small hand-written chat with 2 updates. Part 1 makes the notes (Stage 1), Part 2
+checks which notes are new and which are now OLD (Stage 2):
 
 ```bash
 python -m graph.test \
     --source sample
 ```
+
+Use `--part notes` or `--part outdated` to run one part only.
 
 The stage result, on the LongMemEval knowledge-update development questions:
 
