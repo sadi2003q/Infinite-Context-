@@ -12,3 +12,4 @@ data/*.jsonl
 data/*.part
 .idea
 .venv
+results
