@@ -22,6 +22,10 @@ Three sources of data:
                           conversation (--conversation-index). Notes and the
                           outdated check are saved and reused, so a rerun costs
                           nothing; add --fresh to make them again.
+    --source longmemeval_conversation
+                          the first --turns turns of one LongMemEval-S development
+                          conversation (--conversation-index), through the whole
+                          pipeline, like --source locomo (saved and reused the same way).
     --source longmemeval  the LongMemEval knowledge-update development questions
                           (the Stage 2 result only; --part is not used).
 
@@ -967,7 +971,73 @@ def run_locomo(groq_client, arguments):
 
 
 # ------------------------------------------------------------------
-# Source 3: LongMemEval knowledge-update questions (Stage 2 result)
+# Source 3: one LongMemEval-S development conversation (whole pipeline)
+# ------------------------------------------------------------------
+def run_longmemeval_conversation(groq_client, arguments):
+    """Run the pipeline on the first --turns turns of one LongMemEval-S development conversation.
+
+    Works exactly like run_locomo: notes and the outdated check are saved and
+    reused, so a rerun of the same command makes no model calls (add --fresh to
+    make them again). The conversation's benchmark question is printed too, so
+    you can look for its answer in the graph picture.
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        arguments (argparse.Namespace): The terminal settings (conversation_index,
+            turns, part, fresh, and the other settings).
+
+    Returns:
+        None. Everything is printed and saved.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (progress is saved).
+        IndexError: If --conversation-index is larger than the number of conversations.
+
+    Example:
+        run_longmemeval_conversation(groq_client, arguments)
+    """
+    print("Loading the LongMemEval-S development split...")
+    dev_conversations = load_split("longmemeval_s", "dev")
+
+    if arguments.conversation_index >= len(dev_conversations):
+        raise IndexError(
+            f"--conversation-index {arguments.conversation_index} is too large: the LongMemEval-S "
+            f"development split has {len(dev_conversations)} conversations (0 to {len(dev_conversations) - 1})."
+        )
+
+    # Pick the conversation and its first turns (0 = every turn).
+    conversation = dev_conversations[arguments.conversation_index]
+    all_turns = conversation["turns"]
+    turns = all_turns
+    if arguments.turns > 0:
+        turns = all_turns[:arguments.turns]
+
+    print(
+        f"Source: LongMemEval-S {conversation['conversation_id']} (index {arguments.conversation_index}), "
+        f"turns {len(turns)} of {len(all_turns)} | part: {arguments.part}"
+    )
+
+    # Show the benchmark question of this conversation, to look for later in the graph.
+    for question in conversation["questions"]:
+        print(f"  Question ({question['question_type']}): {shorten(question['question'], 100)}")
+        print(f"  Correct answer: {shorten(str(question['answer']), 100)}")
+
+    # Same file naming as LoCoMo.
+    notes_file_name = f"longmemeval_conversation{arguments.conversation_index}"
+    results_file_name = f"longmemeval_conversation{arguments.conversation_index}_{len(turns)}turns"
+    run_pipeline(
+        groq_client,
+        turns,
+        notes_file_name,
+        results_file_name,
+        arguments,
+        arguments.fresh,
+        None,
+    )
+
+
+# ------------------------------------------------------------------
+# Source 4: LongMemEval knowledge-update questions (Stage 2 result)
 # ------------------------------------------------------------------
 def load_knowledge_update_questions(number_of_questions):
     """Load the knowledge-update development questions of LongMemEval-S.
@@ -1250,10 +1320,11 @@ def parse_arguments():
     # Which data, and which parts.
     parser.add_argument(
         "--source",
-        choices=["sample", "locomo", "longmemeval"],
+        choices=["sample", "locomo", "longmemeval_conversation", "longmemeval"],
         default=config.GRAPH_TEST_DEFAULT_SOURCE,
         help=f"sample = 8 hand-written turns with 2 updates; locomo = the first --turns turns of one "
-             f"LoCoMo development conversation; longmemeval = the knowledge-update development "
+             f"LoCoMo development conversation; longmemeval_conversation = the same for one "
+             f"LongMemEval-S development conversation; longmemeval = the knowledge-update development "
              f"questions (Stage 2 result only). (Default: {config.GRAPH_TEST_DEFAULT_SOURCE})",
     )
     parser.add_argument(
@@ -1272,14 +1343,16 @@ def parse_arguments():
         "--conversation-index",
         type=int,
         default=config.GRAPH_TEST_LOCOMO_CONVERSATION_INDEX,
-        help=f"Only with --source locomo: which development conversation (0 = the first). "
+        help=f"Only with --source locomo or longmemeval_conversation: which development "
+             f"conversation (0 = the first). "
              f"(Default: {config.GRAPH_TEST_LOCOMO_CONVERSATION_INDEX})",
     )
     parser.add_argument(
         "--turns",
         type=int,
         default=config.GRAPH_TEST_LOCOMO_TURNS,
-        help=f"Only with --source locomo: how many of the first turns to use. Each turn costs about "
+        help=f"Only with --source locomo or longmemeval_conversation: how many of the first turns "
+             f"to use. Each turn costs about "
              f"2 helper calls. 0 = every turn. (Default: {config.GRAPH_TEST_LOCOMO_TURNS})",
     )
 
@@ -1384,6 +1457,8 @@ def main():
             run_sample(groq_client, arguments)
         elif arguments.source == "locomo":
             run_locomo(groq_client, arguments)
+        elif arguments.source == "longmemeval_conversation":
+            run_longmemeval_conversation(groq_client, arguments)
         else:
             run_longmemeval(groq_client, arguments)
     except AllKeysUsedUpError as error:

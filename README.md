@@ -174,6 +174,15 @@ python -m graph.test \
     --turns 40
 ```
 
+On one LongMemEval-S development conversation (same parts, saved and reused the same way):
+
+```bash
+python -m graph.test \
+    --source longmemeval_conversation \
+    --conversation-index 0 \
+    --turns 0
+```
+
 Use `--part notes`, `--part outdated`, `--part graph`, `--part labels` or `--part picture`
 to run one part only.
 Part 4 also writes `results/graph/label_check_*.csv` for the hand check of the labels
