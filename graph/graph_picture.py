@@ -8,6 +8,10 @@ library (vis-network) is loaded by the browser from the internet.
 
 What the page shows:
     - every thing (node) as a dot; a dot with more links is bigger
+    - the dot's colour shows what kind of thing it is (legend at the top):
+        person      - someone who speaks in the chat (Melanie, Caroline)
+        fact, preference, project, setup - for every other thing, the most
+                      common type among the notes that mention it
     - every link as a line; a stronger link (higher weight) is thicker
     - a link whose notes are ALL OLD is dashed
     - the relation label on each link, with an arrow (Melanie -> owns -> Max),
@@ -19,6 +23,7 @@ What you can do on the page:
       (turn, date, current or OLD)
     - type a name in the search box and press Enter to jump to it
     - turn the link labels on or off
+    - move the "Spacing" slider to spread the dots further apart (fewer overlaps)
 
 Example:
     graph with Melanie -- Max (label "owns", weight 1.72)
@@ -79,6 +84,8 @@ PICTURE_HTML_TEMPLATE = """<!DOCTYPE html>
   .note { border-top: 1px solid #333; padding: 8px 0; line-height: 1.45; }
   .note .when { color: #8a8a8a; font-size: 12px; }
   .note.old { color: #8a8a8a; }
+  .legend_item { margin-right: 10px; white-space: nowrap; }
+  .legend_dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
   div.vis-tooltip { background: #2a2a2a; color: #dcddde; border: 1px solid #444; border-radius: 6px; font-family: inherit; font-size: 12px; }
 </style>
 </head>
@@ -88,6 +95,8 @@ PICTURE_HTML_TEMPLATE = """<!DOCTYPE html>
   <span class="muted">__SUMMARY__</span>
   <input id="search_box" type="text" placeholder="Find a thing, press Enter">
   <label class="muted"><input id="label_switch" type="checkbox" checked> Show link labels</label>
+  <label class="muted">Spacing <input id="spacing_slider" type="range" min="80" max="500" value="220"></label>
+  <span id="legend" class="muted"></span>
   <span class="muted">Thicker line = stronger link &middot; dashed = only OLD notes &middot; click a dot to see its notes</span>
 </div>
 <div id="main">
@@ -103,16 +112,52 @@ const LINK_LIST = __LINKS_JSON__;
 const NOTES_BY_NODE = __NOTES_JSON__;
 
 // ---------------------------------------------------------------
-// Colours (dark, like Obsidian)
+// Colours (dark background, like Obsidian)
 // ---------------------------------------------------------------
-const NODE_COLOR = { background: "#a882ff", border: "#a882ff", highlight: { background: "#c9b3ff", border: "#ffffff" }, hover: { background: "#c9b3ff", border: "#c9b3ff" } };
-const DIM_NODE_COLOR = { background: "#3a3a3a", border: "#3a3a3a", highlight: { background: "#3a3a3a", border: "#3a3a3a" }, hover: { background: "#3a3a3a", border: "#3a3a3a" } };
-const TEXT_COLOR = "#dcddde";
+const BACKGROUND_COLOR = "#1e1e1e";
+
+// One colour per kind of thing (chosen to be easy to tell apart on a dark background).
+const GROUP_COLORS = {
+  person: "#f2c94c",
+  fact: "#56ccf2",
+  preference: "#ff7eb6",
+  project: "#6fcf97",
+  setup: "#bb86fc",
+  other: "#a0a0a0",
+};
+const GROUP_NAMES = {
+  person: "Person (speaker)",
+  fact: "Fact",
+  preference: "Preference",
+  project: "Project",
+  setup: "Setup",
+  other: "Other",
+};
+
+const DIM_NODE_COLOR = { background: "#333333", border: "#333333", highlight: { background: "#333333", border: "#333333" }, hover: { background: "#333333", border: "#333333" } };
+const TEXT_COLOR = "#f0f0f0";
 const DIM_TEXT_COLOR = "#4a4a4a";
-const LINK_COLOR = { color: "#666666", highlight: "#a882ff", hover: "#a882ff" };
-const BRIGHT_LINK_COLOR = { color: "#a882ff", highlight: "#a882ff", hover: "#a882ff" };
-const DIM_LINK_COLOR = { color: "#2c2c2c", highlight: "#2c2c2c", hover: "#2c2c2c" };
-const LINK_TEXT_COLOR = "#bbbbbb";
+
+// Lines are a darker grey than the text, so the labels stand out.
+const LINK_COLOR = { color: "#4d4d4d", highlight: "#d0d0d0", hover: "#d0d0d0" };
+const BRIGHT_LINK_COLOR = { color: "#cfcfcf", highlight: "#cfcfcf", hover: "#cfcfcf" };
+const DIM_LINK_COLOR = { color: "#262626", highlight: "#262626", hover: "#262626" };
+const LINK_TEXT_COLOR = "#e8e8e8";
+
+// Every word gets a dark outline (the background colour), so text stays
+// readable even when it sits on top of a line.
+const TEXT_OUTLINE_WIDTH = 4;
+
+// The colour of one dot, from its kind ("person", "fact", ...).
+function make_node_color(group_name) {
+  const main_color = GROUP_COLORS[group_name] || GROUP_COLORS.other;
+  return {
+    background: main_color,
+    border: main_color,
+    highlight: { background: main_color, border: "#ffffff" },
+    hover: { background: main_color, border: "#ffffff" },
+  };
+}
 
 // ---------------------------------------------------------------
 // Mouse-over text: keep its line breaks (one line per note)
@@ -127,6 +172,7 @@ function make_tooltip(text) {
 
 for (const node of NODE_LIST) {
   node.title = make_tooltip(node.title);
+  node.color = make_node_color(node.group_name);
 }
 for (const link of LINK_LIST) {
   link.title = make_tooltip(link.title);
@@ -141,20 +187,21 @@ const links = new vis.DataSet(LINK_LIST);
 const options = {
   nodes: {
     shape: "dot",
-    color: NODE_COLOR,
-    font: { color: TEXT_COLOR, size: 14 },
+    font: { color: TEXT_COLOR, size: 14, strokeWidth: TEXT_OUTLINE_WIDTH, strokeColor: BACKGROUND_COLOR },
     scaling: { min: 6, max: 30 },
   },
   edges: {
     color: LINK_COLOR,
-    font: { color: LINK_TEXT_COLOR, size: 11, strokeWidth: 0, align: "middle" },
+    font: { color: LINK_TEXT_COLOR, size: 12, strokeWidth: TEXT_OUTLINE_WIDTH, strokeColor: BACKGROUND_COLOR, align: "middle" },
     smooth: { type: "continuous" },
     arrows: { to: { enabled: false, scaleFactor: 0.5 } },
   },
   physics: {
     solver: "forceAtlas2Based",
-    forceAtlas2Based: { gravitationalConstant: -60, springLength: 120, springConstant: 0.05, avoidOverlap: 0.4 },
-    stabilization: { iterations: 250 },
+    // Stronger push between dots and longer links = more space, fewer overlaps.
+    // The "Spacing" slider changes springLength and gravitationalConstant live.
+    forceAtlas2Based: { gravitationalConstant: -150, centralGravity: 0.005, springLength: 220, springConstant: 0.04, avoidOverlap: 1 },
+    stabilization: { iterations: 400 },
   },
   interaction: { hover: true, tooltipDelay: 150 },
 };
@@ -177,7 +224,7 @@ function highlight_node(node_id) {
   const node_changes = [];
   nodes.forEach(function (node) {
     if (bright_node_ids.has(node.id)) {
-      node_changes.push({ id: node.id, color: NODE_COLOR, font: { color: TEXT_COLOR } });
+      node_changes.push({ id: node.id, color: make_node_color(node.group_name), font: { color: TEXT_COLOR } });
     } else {
       node_changes.push({ id: node.id, color: DIM_NODE_COLOR, font: { color: DIM_TEXT_COLOR } });
     }
@@ -187,9 +234,9 @@ function highlight_node(node_id) {
   const link_changes = [];
   links.forEach(function (link) {
     if (bright_link_ids.has(link.id)) {
-      link_changes.push({ id: link.id, color: BRIGHT_LINK_COLOR, font: { color: LINK_TEXT_COLOR } });
+      link_changes.push({ id: link.id, color: BRIGHT_LINK_COLOR, font: { color: LINK_TEXT_COLOR, strokeWidth: TEXT_OUTLINE_WIDTH } });
     } else {
-      link_changes.push({ id: link.id, color: DIM_LINK_COLOR, font: { color: "rgba(0,0,0,0)" } });
+      link_changes.push({ id: link.id, color: DIM_LINK_COLOR, font: { color: "rgba(0,0,0,0)", strokeWidth: 0 } });
     }
   });
   links.update(link_changes);
@@ -201,13 +248,13 @@ function highlight_node(node_id) {
 function clear_highlight() {
   const node_changes = [];
   nodes.forEach(function (node) {
-    node_changes.push({ id: node.id, color: NODE_COLOR, font: { color: TEXT_COLOR } });
+    node_changes.push({ id: node.id, color: make_node_color(node.group_name), font: { color: TEXT_COLOR } });
   });
   nodes.update(node_changes);
 
   const link_changes = [];
   links.forEach(function (link) {
-    link_changes.push({ id: link.id, color: LINK_COLOR, font: { color: LINK_TEXT_COLOR } });
+    link_changes.push({ id: link.id, color: LINK_COLOR, font: { color: LINK_TEXT_COLOR, strokeWidth: TEXT_OUTLINE_WIDTH } });
   });
   links.update(link_changes);
 }
@@ -323,6 +370,48 @@ document.getElementById("label_switch").addEventListener("change", function (eve
   }
   network.setOptions({ edges: { font: { size: label_size } } });
 });
+
+// ---------------------------------------------------------------
+// Slider: more or less space between the dots
+// ---------------------------------------------------------------
+document.getElementById("spacing_slider").addEventListener("input", function (event) {
+  const spacing = Number(event.target.value);
+  network.setOptions({
+    physics: {
+      forceAtlas2Based: { springLength: spacing, gravitationalConstant: -0.7 * spacing },
+    },
+  });
+  network.startSimulation();
+});
+
+// ---------------------------------------------------------------
+// Legend: one coloured dot per kind of thing, with how many there are
+// ---------------------------------------------------------------
+function build_legend() {
+  const count_per_group = {};
+  for (const node of NODE_LIST) {
+    const group_name = node.group_name || "other";
+    count_per_group[group_name] = (count_per_group[group_name] || 0) + 1;
+  }
+
+  const legend = document.getElementById("legend");
+  for (const group_name of Object.keys(GROUP_COLORS)) {
+    if (!count_per_group[group_name]) {
+      continue;
+    }
+    const legend_item = document.createElement("span");
+    legend_item.className = "legend_item";
+
+    const legend_dot = document.createElement("span");
+    legend_dot.className = "legend_dot";
+    legend_dot.style.background = GROUP_COLORS[group_name];
+
+    legend_item.appendChild(legend_dot);
+    legend_item.appendChild(document.createTextNode(GROUP_NAMES[group_name] + " (" + count_per_group[group_name] + ")"));
+    legend.appendChild(legend_item);
+  }
+}
+build_legend();
 </script>
 </body>
 </html>
@@ -385,7 +474,8 @@ class GraphPicture:
         Steps (each one is a private function below):
             1. _count_links_per_node - how many links touch each thing
             2. _choose_nodes         - keep the most connected things (if too many)
-            3. _make_node_items      - the dots (size = number of links)
+            3. _find_node_groups     - the kind of each thing (person, fact, ...), for its colour
+               _make_node_items      - the dots (size = number of links)
             4. _make_link_items      - the lines (thickness = weight, label, arrow)
             5. _make_notes_by_node   - the notes of each dot, for the side panel
             6. _build_html           - put everything into the page
@@ -407,8 +497,9 @@ class GraphPicture:
         links_per_node = self._count_links_per_node(graph)
         kept_node_keys = self._choose_nodes(graph, links_per_node)
 
-        # Steps 3 to 5: the dots, the lines and the notes.
-        node_items = self._make_node_items(graph, kept_node_keys, links_per_node)
+        # Steps 3 to 5: the dots (coloured by kind), the lines and the notes.
+        node_groups = self._find_node_groups(graph, kept_node_keys)
+        node_items = self._make_node_items(graph, kept_node_keys, links_per_node, node_groups)
         link_items = self._make_link_items(graph, kept_node_keys)
         notes_by_node = self._make_notes_by_node(graph, kept_node_keys)
 
@@ -492,23 +583,101 @@ class GraphPicture:
         self._print("_choose_nodes", f"kept the {len(kept_node_keys)} most connected of {len(all_node_keys)} things")
         return kept_node_keys
 
-    def _make_node_items(self, graph, kept_node_keys, links_per_node):
+    def _make_node_key(self, name):
+        """Turn a name into a node key: small letters and single spaces (same rule as GraphBuilder).
+
+        Args:
+            name (str): Any name, for example a speaker "Melanie ".
+
+        Returns:
+            str: The node key, for example "melanie".
+
+        Example:
+            self._make_node_key(" MacBook  Air ")  # -> "macbook air"
+        """
+        words = str(name).split()
+        return " ".join(words).lower()
+
+    def _find_node_groups(self, graph, kept_node_keys):
+        """Decide the kind of each drawn thing, which sets its colour.
+
+        - "person": the thing is someone who speaks in the chat (a speaker name).
+        - otherwise: the most common note type among the notes that mention it
+          (fact, preference, project or setup; a tie goes to the type listed
+          first in config.NOTE_TYPES).
+        - "other": no note type found.
+
+        Args:
+            graph (dict): The graph.
+            kept_node_keys (set of str): The things drawn.
+
+        Returns:
+            dict: {node key: group name}.
+
+        Example:
+            self._find_node_groups(graph, kept_node_keys)
+            # -> {"melanie": "person", "max": "fact", "macbook air": "setup"}
+        """
+        # Step 1: the speakers of the chat are the people.
+        speaker_keys = set()
+        for note in graph["notes"]:
+            speaker_keys.add(self._make_node_key(note["speaker"]))
+
+        note_by_id = {}
+        for note in graph["notes"]:
+            note_by_id[note["note_id"]] = note
+
+        # Step 2: one group per drawn thing.
+        node_groups = {}
+        for node_key in graph["nodes"]:
+            if node_key not in kept_node_keys:
+                continue
+
+            if node_key in speaker_keys:
+                node_groups[node_key] = "person"
+                continue
+
+            # Count the note types of the notes that mention this thing.
+            type_counts = {}
+            for note_id in graph["nodes"][node_key]["note_ids"]:
+                note_type = note_by_id[note_id].get("note_type")
+                if note_type is None:
+                    continue
+                type_counts[note_type] = type_counts.get(note_type, 0) + 1
+
+            # The most common type; ties go to the type listed first in config.NOTE_TYPES.
+            best_type = "other"
+            best_count = 0
+            for note_type in config.NOTE_TYPES:
+                count = type_counts.get(note_type, 0)
+                if count > best_count:
+                    best_type = note_type
+                    best_count = count
+            node_groups[node_key] = best_type
+
+        self._print("_find_node_groups", f"groups found for {len(node_groups)} things")
+        return node_groups
+
+    def _make_node_items(self, graph, kept_node_keys, links_per_node, node_groups):
         """Make the dots for the page.
 
         Args:
             graph (dict): The graph.
             kept_node_keys (set of str): The things to draw.
             links_per_node (dict): From _count_links_per_node.
+            node_groups (dict): From _find_node_groups (sets the colour).
 
         Returns:
             list of dict: One dot per thing, with the keys vis-network uses:
                 id (node key), label (name), value (size: number of links + 1),
-                title (the text shown when the mouse is over the dot).
+                title (the text shown when the mouse is over the dot), and
+                group_name (person, fact, preference, project, setup or other).
 
         Example:
-            node_items = self._make_node_items(graph, kept_node_keys, links_per_node)
+            node_items = self._make_node_items(graph, kept_node_keys, links_per_node, node_groups)
             # node_items[0] -> {"id": "melanie", "label": "Melanie", "value": 4,
-            #                   "title": "Melanie\\n3 links, 4 notes"}
+            #                   "group_name": "person",
+            #                   "title": "Melanie (person)\\n3 links, 4 notes"}
         """
         node_items = []
         for node_key in graph["nodes"]:
@@ -519,11 +688,14 @@ class GraphPicture:
             number_of_links = links_per_node[node_key]
             number_of_notes = len(node["note_ids"])
 
+            group_name = node_groups[node_key]
+
             node_items.append({
                 "id": node_key,
                 "label": node["name"],
                 "value": number_of_links + 1,
-                "title": f"{node['name']}\n{number_of_links} links, {number_of_notes} notes",
+                "group_name": group_name,
+                "title": f"{node['name']} ({group_name})\n{number_of_links} links, {number_of_notes} notes",
             })
 
         self._print("_make_node_items", f"{len(node_items)} dots")
