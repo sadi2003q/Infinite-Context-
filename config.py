@@ -267,7 +267,8 @@ NOTE_MAX_MENTIONS = 5
 
 # Graph test script (python -m graph.test): default data.
 #   "sample"      - a small hand-written conversation of 8 turns with 2 updates (fast, cheap)
-#   "longmemeval" - the LongMemEval knowledge-update development questions
+#   "locomo"      - the first turns of one LoCoMo development conversation
+#   "longmemeval" - the LongMemEval knowledge-update development questions (Stage 2 result)
 GRAPH_TEST_DEFAULT_SOURCE = "sample"
 
 # Stage 2, marking outdated notes (graph/outdated_note_checker.py):
@@ -283,6 +284,34 @@ OUTDATED_MAX_OLDER_NOTES = 15
 # Graph test with --source longmemeval: how many knowledge-update development
 # questions to use. 0 = all of them.
 OUTDATED_TEST_DEFAULT_QUESTIONS = 0
+
+# Stage 3, building the graph (graph/graph_builder.py). No model calls.
+# How a link's weight is counted when several notes mention both of its ends:
+#   "notes" - every note adds to the weight (the plan's rule: "number of notes
+#             mentioning both ends")
+#   "turns" - notes from the SAME turn add only once, so one long turn with many
+#             notes cannot make a link look more important than it is
+# Both are compared later in the Stage 5 search ladder.
+LINK_WEIGHT_COUNTS = "notes"
+
+# Older notes add less to a link. After this many days a note adds only half;
+# after twice this many days, a quarter. "Today" is the newest note's date.
+# 0 = no fading (every note adds 1).
+LINK_FADE_HALF_LIFE_DAYS = 90
+
+# How much a note marked OLD in Stage 2 adds to a link, compared with a current
+# note (1.0 = the same, 0.5 = half). OLD notes are kept because questions like
+# "What laptop did I use before?" need them. 0 = leave OLD notes out of the graph.
+OLD_NOTE_LINK_FACTOR = 0.5
+
+# Graph test: how many of the strongest links and most connected things to print.
+GRAPH_TEST_TOP_ITEMS = 10
+
+# Graph test with --source locomo: which development conversation (0 = the first)
+# and how many of its first turns to use. Every turn costs about one helper call
+# for notes and one for the outdated check. 0 = every turn (about 400 to 700).
+GRAPH_TEST_LOCOMO_CONVERSATION_INDEX = 0
+GRAPH_TEST_LOCOMO_TURNS = 40
 
 # Long texts (prompts, model replies) are cut to this many characters when the
 # graph classes print what they are doing, so the terminal stays readable.

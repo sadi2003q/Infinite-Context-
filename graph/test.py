@@ -1,20 +1,30 @@
 """
-Test script for the graph memory, Stages 1 and 2.
+Test script for the graph memory, Stages 1 to 3.
 
+The full pipeline, one part after the other:
     Part 1, note extraction (Stage 1): the chat goes in, NoteExtractor makes notes.
     Part 2, new or old fact (Stage 2): OutdatedNoteChecker compares each note with
             the older notes and marks the ones it replaces as OLD.
+    Part 3, graph (Stage 3): GraphBuilder turns the checked notes into a weighted
+            graph (no model calls) and prints its main numbers.
 
-Two sources of data:
+Three sources of data:
     --source sample       a small hand-written chat of 8 turns with 2 updates
-                          (default; cheap). Runs Part 1 and Part 2 and prints
-                          both. Use --part notes or --part outdated for one part.
-                          Notes are made fresh every time, so you can edit
-                          SAMPLE_SESSIONS below and try your own chat.
-    --source longmemeval  the LongMemEval knowledge-update development questions.
-                          Uses only the turns the benchmark marks as holding the
-                          answer (the old value and the new value). Prints one line
-                          per question and the stage result.
+                          (default; cheap). Notes are made fresh every time, so
+                          you can edit SAMPLE_SESSIONS below and try your own chat.
+    --source locomo       the first --turns turns of one LoCoMo development
+                          conversation (--conversation-index). Notes and the
+                          outdated check are saved and reused, so a rerun costs
+                          nothing; add --fresh to make them again.
+    --source longmemeval  the LongMemEval knowledge-update development questions
+                          (the Stage 2 result only; --part is not used).
+
+Which parts to run (--part):
+    all       Part 1, then Part 2, then Part 3 (default)
+    notes     Part 1 only
+    outdated  Part 2 only, on the saved notes
+    graph     Part 3 only, on the saved checked notes (no model calls at all,
+              so you can try graph settings for free)
 
 Run it from the project folder, for example:
 
@@ -22,17 +32,16 @@ Run it from the project folder, for example:
         --source sample
 
     python -m graph.test \
-        --source sample \
-        --part notes
+        --source locomo \
+        --turns 40
 
     python -m graph.test \
-        --source longmemeval \
-        --compare-with shared_mentions
+        --source locomo \
+        --turns 40 \
+        --part graph \
+        --link-weight-counts turns
 
-Everything is saved in results/graph/. With --source longmemeval, notes are made
-once and reused, so a second run (for example with --compare-with all_notes)
-costs only the outdated check; rerunning the same command continues from the
-first unfinished question; add --fresh to check every question again.
+Everything is saved in results/graph/.
 """
 
 import argparse
@@ -44,6 +53,7 @@ from tqdm import tqdm
 import config
 from data.benchmark_format import load_split
 from data.benchmark_format import make_turn
+from graph.graph_builder import GraphBuilder
 from graph.note_extractor import NoteExtractor
 from graph.outdated_note_checker import OutdatedNoteChecker
 from harness.groq_client import AllKeysUsedUpError
@@ -213,7 +223,8 @@ def print_pairs(pairs, indent):
 
 
 # ------------------------------------------------------------------
-# Source 1: the hand-written chat
+# The pipeline: notes -> new or old fact -> graph
+# (used by both --source sample and --source locomo)
 # ------------------------------------------------------------------
 def print_title(title):
     """Print a short title line, so each part of the output is easy to find.
@@ -232,65 +243,135 @@ def print_title(title):
     print(f"=== {title} ===")
 
 
-def run_note_extraction_part(groq_client, turns, notes_path, verbose):
-    """Part 1: print the chat, make notes from it (always fresh) and print them.
+def keep_notes_of_turns(notes, turns):
+    """Keep only the notes that come from the given turns.
+
+    The LoCoMo notes file can hold notes from more turns than this run uses
+    (for example after an earlier run with a bigger --turns).
+
+    Args:
+        notes (list of dict): Notes, each with a "turn_number" key.
+        turns (list of dict): The turns of this run.
+
+    Returns:
+        list of dict: The notes whose turn is in `turns`, in the same order.
+
+    Example:
+        notes = keep_notes_of_turns(notes, turns[:40])
+    """
+    wanted_turn_numbers = set()
+    for turn in turns:
+        wanted_turn_numbers.add(turn["turn_number"])
+
+    kept_notes = []
+    for note in notes:
+        if note["turn_number"] in wanted_turn_numbers:
+            kept_notes.append(note)
+    return kept_notes
+
+
+def same_notes(first_notes, second_notes):
+    """Check if two note lists hold the same notes (same id and same text), in the same order.
+
+    Used to decide if saved checked notes still belong to the current notes.
+    The text is compared too, because new notes for the same turn get the same
+    ids ("turn5_note1") even when their text is different.
+
+    Args:
+        first_notes (list of dict): Notes with "note_id" and "text" keys.
+        second_notes (list of dict): Notes with "note_id" and "text" keys.
+
+    Returns:
+        bool: True if the notes match one to one.
+
+    Example:
+        same_notes(notes, saved_checked_notes)  # -> True
+    """
+    first_keys = []
+    for note in first_notes:
+        first_keys.append((note["note_id"], note["text"]))
+
+    second_keys = []
+    for note in second_notes:
+        second_keys.append((note["note_id"], note["text"]))
+
+    return first_keys == second_keys
+
+
+def run_note_extraction_part(groq_client, turns, notes_path, start_fresh, show_tables, verbose):
+    """Part 1: make notes from the turns, save them, and print the result.
 
     Args:
         groq_client (GroqClient): The shared Groq client.
         turns (list of dict): The chat turns (common format).
         notes_path (pathlib.Path): Where the notes are saved.
+        start_fresh (bool): True = make every note again; False = reuse the notes
+            of turns already done (and continue a stopped run).
+        show_tables (bool): True = print the chat and every note (short chats);
+            False = print only the summary (long chats).
         verbose (bool): If True, NoteExtractor prints every step.
 
     Returns:
-        list of dict: The notes, in turn order.
+        list of dict: The notes of these turns, in turn order.
 
     Raises:
-        AllKeysUsedUpError: If every Groq key is used up for today.
+        AllKeysUsedUpError: If every Groq key is used up for today (progress is saved).
 
     Example:
-        notes = run_note_extraction_part(groq_client, turns, notes_path, verbose=False)
+        notes = run_note_extraction_part(groq_client, turns, notes_path, True, True, False)
     """
     print_title("Part 1: note extraction")
 
-    # Step 1: show the chat.
-    for turn in turns:
-        print(f"  [turn {turn['turn_number']}, {turn['session_date']}] {turn['speaker']}: {turn['text']}")
-    print()
+    # Step 1: show the chat (only for short chats).
+    if show_tables:
+        for turn in turns:
+            print(f"  [turn {turn['turn_number']}, {turn['session_date']}] {turn['speaker']}: {turn['text']}")
+        print()
 
-    # Step 2: make the notes. Always fresh, so an edited chat gives new notes.
+    # Step 2: make the notes (saved after every turn, so a stopped run can continue).
     note_extractor = NoteExtractor(groq_client, verbose=verbose)
-    notes = note_extractor.extract_notes_from_conversation(turns, save_path=notes_path, start_fresh=True)
+    all_notes = note_extractor.extract_notes_from_conversation(turns, save_path=notes_path, start_fresh=start_fresh)
+    notes = keep_notes_of_turns(all_notes, turns)
 
-    # Step 3: show the notes.
+    # Step 3: show the notes (only for short chats).
+    if show_tables:
+        print()
+        print(f"  {'Turn':>4}  {'Type':<10}  {'Note':<55}  Mentions")
+        print(f"  {'-' * 4}  {'-' * 10}  {'-' * 55}  {'-' * 20}")
+        for note in notes:
+            print(f"  {note['turn_number']:>4}  {note['note_type']:<10}  {shorten(note['text'], 55):<55}  {', '.join(note['mentions'])}")
+
+    # Step 4: the summary.
     print()
-    print(f"  {'Turn':>4}  {'Type':<10}  {'Note':<55}  Mentions")
-    print(f"  {'-' * 4}  {'-' * 10}  {'-' * 55}  {'-' * 20}")
-    for note in notes:
-        print(f"  {note['turn_number']:>4}  {note['note_type']:<10}  {shorten(note['text'], 55):<55}  {', '.join(note['mentions'])}")
-    print()
-    print(f"  Notes: {len(notes)} | helper calls: {note_extractor.number_of_helper_calls}")
+    print(
+        f"  Turns: {len(turns)} | notes: {len(notes)} | helper calls now: {note_extractor.number_of_helper_calls} "
+        f"| unreadable replies: {note_extractor.number_of_unreadable_replies}"
+    )
     print(f"  Saved: {config.show_path(notes_path)}")
     return notes
 
 
-def run_outdated_part(groq_client, notes, checked_path, compare_with, verbose):
-    """Part 2: check each note against the older notes, mark replaced ones OLD, and print the result.
+def run_outdated_part(groq_client, notes, checked_path, compare_with, show_tables, verbose, expected_replacements):
+    """Part 2: check each note against the older notes, mark replaced ones OLD, save and print.
 
     Args:
         groq_client (GroqClient): The shared Groq client.
         notes (list of dict): Notes from Part 1 (not changed; a copy is checked).
         checked_path (pathlib.Path): Where the checked notes are saved.
         compare_with (str): "shared_mentions" or "all_notes".
+        show_tables (bool): True = print every note with its status (short chats).
         verbose (bool): If True, OutdatedNoteChecker prints every step.
+        expected_replacements (list of tuple or None): (old turn, new turn) pairs we
+            expect (sample chat only). None = no check.
 
     Returns:
-        None. Everything is printed, and the checked notes are saved.
+        list of dict: The checked notes.
 
     Raises:
         AllKeysUsedUpError: If every Groq key is used up for today.
 
     Example:
-        run_outdated_part(groq_client, notes, checked_path, "shared_mentions", verbose=False)
+        checked_notes = run_outdated_part(groq_client, notes, checked_path, "shared_mentions", True, False, None)
     """
     print_title(f"Part 2: new or old fact? (compare with: {compare_with})")
 
@@ -299,55 +380,262 @@ def run_outdated_part(groq_client, notes, checked_path, compare_with, verbose):
     checked_notes = checker.check_all_notes(copy.deepcopy(notes))
     save_json_file(checked_path, checked_notes)
 
-    # Step 2: show every note with its status (current or OLD).
-    print()
-    print(f"  {'Turn':>4}  {'Status':<7}  Note")
-    print(f"  {'-' * 4}  {'-' * 7}  {'-' * 60}")
-    for note in checked_notes:
-        print(f"  {note['turn_number']:>4}  {note['status']:<7}  {note['text']}")
+    # Step 2: show every note with its status (only for short chats).
+    if show_tables:
+        print()
+        print(f"  {'Turn':>4}  {'Status':<7}  Note")
+        print(f"  {'-' * 4}  {'-' * 7}  {'-' * 60}")
+        for note in checked_notes:
+            print(f"  {note['turn_number']:>4}  {note['status']:<7}  {note['text']}")
 
-    # Step 3: show each OLD note next to the newer note that replaced it.
+    # Step 3: show each OLD note next to the newer note that replaced it (at most 10).
     pairs = find_replaced_pairs(checked_notes)
     print()
     if len(pairs) == 0:
         print("  No note was marked OLD.")
     else:
         print("  Replaced notes:")
-        print_pairs(pairs, "    ")
+        print_pairs(pairs[:10], "    ")
+        if len(pairs) > 10:
+            print(f"    ... and {len(pairs) - 10} more (see the saved file)")
 
-    # Step 4: compare with the expected replacements of the sample chat.
+    # Step 4: compare with the expected replacements (sample chat only).
+    if expected_replacements is not None:
+        print_expected_check(pairs, expected_replacements)
+
+    # Step 5: the summary.
+    print()
+    print(
+        f"  OLD notes: {len(pairs)} of {len(checked_notes)} | helper calls: {checker.number_of_helper_calls} "
+        f"({checker.number_of_skipped_notes} notes needed no call)"
+    )
+    print(f"  Saved: {config.show_path(checked_path)}")
+    return checked_notes
+
+
+def print_expected_check(pairs, expected_replacements):
+    """Print how many expected replacements were found, and how many OLD marks were wrong.
+
+    Args:
+        pairs (list of tuple): (old_note, new_note) pairs from find_replaced_pairs.
+        expected_replacements (list of tuple): (old turn, new turn) pairs we expect.
+
+    Returns:
+        None.
+
+    Example:
+        print_expected_check(pairs, EXPECTED_REPLACEMENTS)
+        #   Expected replacements found: 2 of 2 | wrong OLD marks: 0
+    """
     found_pairs = []
     for old_note, new_note in pairs:
         found_pairs.append((old_note["turn_number"], new_note["turn_number"]))
 
     number_found = 0
-    for expected_pair in EXPECTED_REPLACEMENTS:
+    for expected_pair in expected_replacements:
         if expected_pair in found_pairs:
             number_found = number_found + 1
 
     number_wrong = 0
     for found_pair in found_pairs:
-        if found_pair not in EXPECTED_REPLACEMENTS:
+        if found_pair not in expected_replacements:
             number_wrong = number_wrong + 1
 
     print()
-    print(f"  Expected replacements found: {number_found} of {len(EXPECTED_REPLACEMENTS)} | wrong OLD marks: {number_wrong}")
-    print(
-        f"  Helper calls: {checker.number_of_helper_calls} "
-        f"({checker.number_of_skipped_notes} of {len(checked_notes)} notes needed no call)"
+    print(f"  Expected replacements found: {number_found} of {len(expected_replacements)} | wrong OLD marks: {number_wrong}")
+
+
+def run_graph_part(checked_notes, graph_path, arguments):
+    """Part 3: build the weighted graph from the checked notes, save it and print the main numbers.
+
+    No model calls are made, so this part is free.
+
+    Args:
+        checked_notes (list of dict): Notes after Part 2.
+        graph_path (pathlib.Path): Where the graph is saved.
+        arguments (argparse.Namespace): The terminal settings (link_weight_counts,
+            half_life_days, old_note_factor, verbose).
+
+    Returns:
+        dict: The graph.
+
+    Example:
+        graph = run_graph_part(checked_notes, graph_path, arguments)
+    """
+    print_title("Part 3: graph")
+
+    # Step 1: build and save the graph.
+    graph_builder = GraphBuilder(
+        verbose=arguments.verbose,
+        link_weight_counts=arguments.link_weight_counts,
+        fade_half_life_days=arguments.half_life_days,
+        old_note_factor=arguments.old_note_factor,
     )
-    print(f"  Saved: {config.show_path(checked_path)}")
+    graph = graph_builder.build_graph(checked_notes)
+    graph_builder.save_graph(graph, graph_path)
+    summary = graph_builder.summarize_graph(graph)
+
+    # Step 2: the settings and the main numbers (the Stage 3 result).
+    print(
+        f"  Settings: weight counts {arguments.link_weight_counts} | half-life {arguments.half_life_days} days "
+        f"| OLD factor {arguments.old_note_factor} | newest date {graph['reference_date']}"
+    )
+    print(
+        f"  Notes used: {summary['number_of_notes']} ({summary['number_of_old_notes']} OLD) "
+        f"| nodes: {summary['number_of_nodes']} | links: {summary['number_of_links']} "
+        f"| average weight: {summary['average_weight']:.2f} | nodes without links: {summary['nodes_without_links']}"
+    )
+
+    # Step 3: the strongest links.
+    print()
+    if len(summary["top_links"]) == 0:
+        print("  No links (no note mentions two things).")
+    else:
+        print("  Strongest links:")
+        print(f"    {'Weight':>6}  {'Notes':>5}  Link")
+        print(f"    {'-' * 6}  {'-' * 5}  {'-' * 40}")
+        for link in summary["top_links"]:
+            old_text = ""
+            if link["only_old_notes"]:
+                old_text = "  (OLD notes only)"
+            print(f"    {link['weight']:>6.2f}  {link['note_count']:>5}  {link['name_a']} -- {link['name_b']}{old_text}")
+
+    # Step 4: the most connected things.
+    print()
+    top_node_texts = []
+    for node_name, number_of_links in summary["top_nodes"]:
+        top_node_texts.append(f"{node_name} ({number_of_links})")
+    print(f"  Most connected things (number of links): {', '.join(top_node_texts)}")
+    print(f"  Saved: {config.show_path(graph_path)}")
+    return graph
 
 
-def run_sample(groq_client, arguments):
-    """Run Part 1 (note extraction) and/or Part 2 (new or old fact) on the hand-written chat.
-
-    With --part outdated, the notes saved by the last Part 1 are used (Part 1 runs
-    first if there are none yet).
+def get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check):
+    """Return the checked notes for Part 3: reuse the saved ones if they still match, else run Part 2.
 
     Args:
         groq_client (GroqClient): The shared Groq client.
-        arguments (argparse.Namespace): The terminal settings (part, compare_with, verbose).
+        notes (list of dict): Notes from Part 1.
+        checked_path (pathlib.Path): Where the checked notes are saved.
+        arguments (argparse.Namespace): The terminal settings.
+        expected_replacements (list of tuple or None): Sample chat only.
+        force_new_check (bool): True = always run Part 2 again.
+
+    Returns:
+        list of dict: The checked notes.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today.
+
+    Example:
+        checked_notes = get_checked_notes(groq_client, notes, checked_path, arguments, None, False)
+    """
+    saved_checked_notes = load_json_file(checked_path, None)
+
+    # The saved check can be reused only if it was made from exactly these notes.
+    can_reuse = saved_checked_notes is not None and same_notes(notes, saved_checked_notes)
+    if can_reuse and not force_new_check:
+        old_count = len(find_replaced_pairs(saved_checked_notes))
+        print()
+        print(f"Using the saved checked notes from {config.show_path(checked_path)} ({len(saved_checked_notes)} notes, {old_count} OLD)")
+        return saved_checked_notes
+
+    show_tables = arguments.source == "sample"
+    return run_outdated_part(
+        groq_client, notes, checked_path, arguments.compare_with, show_tables, arguments.verbose, expected_replacements
+    )
+
+
+def get_notes(groq_client, turns, notes_path, arguments, start_fresh):
+    """Return the notes for the turns: make them (Part 1) or load the saved ones.
+
+    Part 1 runs when --part is "all" or "notes", or when no notes are saved yet.
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        turns (list of dict): The turns of this run.
+        notes_path (pathlib.Path): Where the notes are saved.
+        arguments (argparse.Namespace): The terminal settings.
+        start_fresh (bool): True = make every note again.
+
+    Returns:
+        list of dict: The notes of these turns.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today.
+
+    Example:
+        notes = get_notes(groq_client, turns, notes_path, arguments, start_fresh=False)
+    """
+    show_tables = arguments.source == "sample"
+
+    if arguments.part in ["all", "notes"] or not notes_path.exists():
+        return run_note_extraction_part(groq_client, turns, notes_path, start_fresh, show_tables, arguments.verbose)
+
+    saved_notes = load_json_file(notes_path, {}).get("notes", [])
+    notes = keep_notes_of_turns(saved_notes, turns)
+    print(f"Using the saved notes from {config.show_path(notes_path)} ({len(notes)} notes)")
+    return notes
+
+
+def run_pipeline(groq_client, turns, notes_file_name, results_file_name, arguments, start_fresh_notes, expected_replacements):
+    """Run the chosen parts of the pipeline: notes -> new or old fact -> graph.
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        turns (list of dict): The chat turns (common format).
+        notes_file_name (str): Used in the notes file name, for example "sample".
+        results_file_name (str): Used in the checked-notes and graph file names,
+            for example "locomo_conversation0_40turns".
+        arguments (argparse.Namespace): The terminal settings.
+        start_fresh_notes (bool): True = make every note again in Part 1.
+        expected_replacements (list of tuple or None): Sample chat only.
+
+    Returns:
+        None. Everything is printed and saved in results/graph/.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (progress is saved).
+
+    Example:
+        run_pipeline(groq_client, turns, "sample", "sample", arguments, True, EXPECTED_REPLACEMENTS)
+    """
+    notes_path = config.GRAPH_RESULTS_FOLDER / f"notes_{notes_file_name}.json"
+    checked_path = config.GRAPH_RESULTS_FOLDER / f"checked_notes_{results_file_name}_{arguments.compare_with}.json"
+    graph_path = config.GRAPH_RESULTS_FOLDER / f"graph_{results_file_name}_{arguments.compare_with}.json"
+
+    # Part 1: notes.
+    notes = get_notes(groq_client, turns, notes_path, arguments, start_fresh_notes)
+    if arguments.part == "notes":
+        return
+
+    # Part 2: new or old fact. With --part outdated it always runs again.
+    if arguments.part == "outdated":
+        show_tables = arguments.source == "sample"
+        run_outdated_part(
+            groq_client, notes, checked_path, arguments.compare_with, show_tables, arguments.verbose, expected_replacements
+        )
+        return
+
+    # Part 2 runs again when the notes were just made fresh (sample chat with
+    # --part all, or --fresh). Otherwise a saved check of the same notes is
+    # reused (no helper calls).
+    force_new_check = start_fresh_notes and arguments.part == "all"
+    checked_notes = get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check)
+
+    # Part 3: graph (no model calls).
+    run_graph_part(checked_notes, graph_path, arguments)
+
+
+# ------------------------------------------------------------------
+# Source 1: the hand-written chat
+# ------------------------------------------------------------------
+def run_sample(groq_client, arguments):
+    """Run the pipeline on the hand-written chat. Notes are always made fresh in Part 1.
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        arguments (argparse.Namespace): The terminal settings.
 
     Returns:
         None. Everything is printed and saved.
@@ -359,24 +647,73 @@ def run_sample(groq_client, arguments):
         run_sample(groq_client, arguments)
     """
     turns = make_sample_turns()
-    notes_path = config.GRAPH_RESULTS_FOLDER / "notes_sample_updates.json"
-    checked_path = config.GRAPH_RESULTS_FOLDER / f"checked_notes_sample_{arguments.compare_with}.json"
     print(f"Source: sample chat ({len(turns)} turns) | part: {arguments.part}")
-
-    # Part 1: make the notes (or load the saved ones for --part outdated).
-    if arguments.part in ["notes", "both"] or not notes_path.exists():
-        notes = run_note_extraction_part(groq_client, turns, notes_path, arguments.verbose)
-    else:
-        notes = load_json_file(notes_path, {})["notes"]
-        print(f"Using the saved notes from {config.show_path(notes_path)} ({len(notes)} notes)")
-
-    # Part 2: new or old fact?
-    if arguments.part in ["outdated", "both"]:
-        run_outdated_part(groq_client, notes, checked_path, arguments.compare_with, arguments.verbose)
+    run_pipeline(groq_client, turns, "sample", "sample", arguments, True, EXPECTED_REPLACEMENTS)
 
 
 # ------------------------------------------------------------------
-# Source 2: LongMemEval knowledge-update questions
+# Source 2: one LoCoMo development conversation
+# ------------------------------------------------------------------
+def run_locomo(groq_client, arguments):
+    """Run the pipeline on the first --turns turns of one LoCoMo development conversation.
+
+    Notes and the outdated check are saved and reused, so a rerun of the same
+    command makes no helper calls (add --fresh to make them again).
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        arguments (argparse.Namespace): The terminal settings (conversation_index,
+            turns, part, fresh, and the graph settings).
+
+    Returns:
+        None. Everything is printed and saved.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (progress is saved).
+        IndexError: If --conversation-index is larger than the number of conversations.
+
+    Example:
+        run_locomo(groq_client, arguments)
+    """
+    print("Loading the LoCoMo development split...")
+    dev_conversations = load_split("locomo", "dev")
+
+    if arguments.conversation_index >= len(dev_conversations):
+        raise IndexError(
+            f"--conversation-index {arguments.conversation_index} is too large: "
+            f"the LoCoMo development split has {len(dev_conversations)} conversations (0 to {len(dev_conversations) - 1})."
+        )
+
+    # Pick the conversation and its first turns (0 = every turn).
+    conversation = dev_conversations[arguments.conversation_index]
+    all_turns = conversation["turns"]
+    turns = all_turns
+    if arguments.turns > 0:
+        turns = all_turns[:arguments.turns]
+
+    print(
+        f"Source: LoCoMo {conversation['conversation_id']} (index {arguments.conversation_index}), "
+        f"turns {len(turns)} of {len(all_turns)} | part: {arguments.part}"
+    )
+
+    # One notes file per conversation (it grows when --turns grows, so earlier
+    # turns are never paid for twice). The checked notes and the graph also carry
+    # the number of turns in their file names.
+    notes_file_name = f"locomo_conversation{arguments.conversation_index}"
+    results_file_name = f"locomo_conversation{arguments.conversation_index}_{len(turns)}turns"
+    run_pipeline(
+        groq_client,
+        turns,
+        notes_file_name,
+        results_file_name,
+        arguments,
+        arguments.fresh,
+        None,
+    )
+
+
+# ------------------------------------------------------------------
+# Source 3: LongMemEval knowledge-update questions (Stage 2 result)
 # ------------------------------------------------------------------
 def load_knowledge_update_questions(number_of_questions):
     """Load the knowledge-update development questions of LongMemEval-S.
@@ -632,26 +969,50 @@ def parse_arguments():
         None. Reads the terminal arguments.
 
     Returns:
-        argparse.Namespace: source, part, compare_with, questions, fresh, show_pairs, verbose.
+        argparse.Namespace: source, part, conversation_index, turns, compare_with,
+            link_weight_counts, half_life_days, old_note_factor, questions, fresh,
+            show_pairs, verbose.
 
     Example:
-        python -m graph.test --source longmemeval --questions 5
+        python -m graph.test --source locomo --turns 40
     """
-    parser = argparse.ArgumentParser(description="Phase 3, Stage 2 test: marking outdated notes.")
+    parser = argparse.ArgumentParser(description="Phase 3 test: notes -> new or old fact -> graph.")
+
+    # Which data, and which parts.
     parser.add_argument(
         "--source",
-        choices=["sample", "longmemeval"],
+        choices=["sample", "locomo", "longmemeval"],
         default=config.GRAPH_TEST_DEFAULT_SOURCE,
-        help=f"sample = 8 hand-written turns with 2 updates; longmemeval = the knowledge-update "
-             f"development questions. (Default: {config.GRAPH_TEST_DEFAULT_SOURCE})",
+        help=f"sample = 8 hand-written turns with 2 updates; locomo = the first --turns turns of one "
+             f"LoCoMo development conversation; longmemeval = the knowledge-update development "
+             f"questions (Stage 2 result only). (Default: {config.GRAPH_TEST_DEFAULT_SOURCE})",
     )
     parser.add_argument(
         "--part",
-        choices=["notes", "outdated", "both"],
-        default="both",
-        help="Only with --source sample. notes = Part 1 (note extraction); outdated = Part 2 "
-             "(new or old fact, using the saved notes); both = Part 1 then Part 2. (Default: both)",
+        choices=["all", "notes", "outdated", "graph"],
+        default="all",
+        help="all = notes, then new or old fact, then graph; notes = Part 1 only; outdated = Part 2 "
+             "only (on the saved notes); graph = Part 3 only (on the saved checked notes, no model "
+             "calls). Not used with --source longmemeval. (Default: all)",
     )
+
+    # LoCoMo only.
+    parser.add_argument(
+        "--conversation-index",
+        type=int,
+        default=config.GRAPH_TEST_LOCOMO_CONVERSATION_INDEX,
+        help=f"Only with --source locomo: which development conversation (0 = the first). "
+             f"(Default: {config.GRAPH_TEST_LOCOMO_CONVERSATION_INDEX})",
+    )
+    parser.add_argument(
+        "--turns",
+        type=int,
+        default=config.GRAPH_TEST_LOCOMO_TURNS,
+        help=f"Only with --source locomo: how many of the first turns to use. Each turn costs about "
+             f"2 helper calls. 0 = every turn. (Default: {config.GRAPH_TEST_LOCOMO_TURNS})",
+    )
+
+    # Stage 2 setting.
     parser.add_argument(
         "--compare-with",
         choices=["shared_mentions", "all_notes"],
@@ -659,6 +1020,31 @@ def parse_arguments():
         help=f"Which older notes a new note is compared with: only notes sharing a mention "
              f"(borrowed idea 2), or all notes. (Default: {config.OUTDATED_COMPARE_WITH})",
     )
+
+    # Stage 3 settings (graph).
+    parser.add_argument(
+        "--link-weight-counts",
+        choices=["notes", "turns"],
+        default=config.LINK_WEIGHT_COUNTS,
+        help=f"notes = every note adds to a link's weight; turns = notes from the same turn add only "
+             f"once. (Default: {config.LINK_WEIGHT_COUNTS})",
+    )
+    parser.add_argument(
+        "--half-life-days",
+        type=float,
+        default=config.LINK_FADE_HALF_LIFE_DAYS,
+        help=f"After this many days a note adds only half to its links. 0 = no fading. "
+             f"(Default: {config.LINK_FADE_HALF_LIFE_DAYS})",
+    )
+    parser.add_argument(
+        "--old-note-factor",
+        type=float,
+        default=config.OLD_NOTE_LINK_FACTOR,
+        help=f"How much a note marked OLD adds, from 0 to 1. 0 = leave OLD notes out of the graph. "
+             f"(Default: {config.OLD_NOTE_LINK_FACTOR})",
+    )
+
+    # LongMemEval only.
     parser.add_argument(
         "--questions",
         type=int,
@@ -667,14 +1053,18 @@ def parse_arguments():
              f"0 = all. (Default: {config.OUTDATED_TEST_DEFAULT_QUESTIONS})",
     )
     parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="Check every question again (saved notes are still reused).",
-    )
-    parser.add_argument(
         "--show-pairs",
         action="store_true",
-        help="Under each question, print each OLD note and the note that replaced it.",
+        help="Only with --source longmemeval: under each question, print each OLD note and the "
+             "note that replaced it.",
+    )
+
+    # General.
+    parser.add_argument(
+        "--fresh",
+        action="store_true",
+        help="locomo: make the notes and the outdated check again (instead of reusing the saved "
+             "ones). longmemeval: check every question again (saved notes are still reused).",
     )
     parser.add_argument(
         "--verbose",
@@ -705,6 +1095,8 @@ def main():
     try:
         if arguments.source == "sample":
             run_sample(groq_client, arguments)
+        elif arguments.source == "locomo":
+            run_locomo(groq_client, arguments)
         else:
             run_longmemeval(groq_client, arguments)
     except AllKeysUsedUpError as error:

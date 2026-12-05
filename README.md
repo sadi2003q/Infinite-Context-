@@ -151,17 +151,41 @@ python -m harness.plain_model \
 
 ### Graph memory test (Phase 3, branch graph-memory)
 
-A small hand-written chat with 2 updates. Part 1 makes the notes (Stage 1), Part 2
-checks which notes are new and which are now OLD (Stage 2):
+The pipeline runs three parts in order: Part 1 makes the notes (Stage 1), Part 2
+checks which notes are new and which are now OLD (Stage 2), Part 3 builds the
+weighted graph (Stage 3, no model calls).
+
+On a small hand-written chat with 2 updates:
 
 ```bash
 python -m graph.test \
     --source sample
 ```
 
-Use `--part notes` or `--part outdated` to run one part only.
+On the first 40 turns of one LoCoMo development conversation (notes and the
+outdated check are saved, so a rerun costs nothing):
 
-The stage result, on the LongMemEval knowledge-update development questions:
+```bash
+python -m graph.test \
+    --source locomo \
+    --conversation-index 0 \
+    --turns 40
+```
+
+Use `--part notes`, `--part outdated` or `--part graph` to run one part only.
+`--part graph` uses the saved checked notes, so graph settings can be tried for free:
+
+```bash
+python -m graph.test \
+    --source locomo \
+    --turns 40 \
+    --part graph \
+    --link-weight-counts turns \
+    --half-life-days 30 \
+    --old-note-factor 0
+```
+
+The Stage 2 result, on the LongMemEval knowledge-update development questions:
 
 ```bash
 python -m graph.test \
