@@ -7,6 +7,9 @@ The full pipeline, one part after the other:
             the older notes and marks the ones it replaces as OLD.
     Part 3, graph (Stage 3): GraphBuilder turns the checked notes into a weighted
             graph (no model calls) and prints its main numbers.
+    Part 4, relation labels (Stage 3, borrowed idea 3): RelationLabeler asks the
+            helper model how the two ends of each link are connected
+            (Melanie -> owns -> Max), and writes a file for the hand check.
 
 Three sources of data:
     --source sample       a small hand-written chat of 8 turns with 2 updates
@@ -20,11 +23,13 @@ Three sources of data:
                           (the Stage 2 result only; --part is not used).
 
 Which parts to run (--part):
-    all       Part 1, then Part 2, then Part 3 (default)
+    all       Part 1, then Part 2, then Part 3, then Part 4 (default)
     notes     Part 1 only
     outdated  Part 2 only, on the saved notes
     graph     Part 3 only, on the saved checked notes (no model calls at all,
               so you can try graph settings for free)
+    labels    Part 4 only, on the saved graph (labels already made for the
+              same notes are reused, so a rerun costs nothing)
 
 Run it from the project folder, for example:
 
@@ -46,6 +51,7 @@ Everything is saved in results/graph/.
 
 import argparse
 import copy
+import csv
 import json
 
 from tqdm import tqdm
@@ -56,6 +62,7 @@ from data.benchmark_format import make_turn
 from graph.graph_builder import GraphBuilder
 from graph.note_extractor import NoteExtractor
 from graph.outdated_note_checker import OutdatedNoteChecker
+from graph.relation_labeler import RelationLabeler
 from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
 
@@ -510,6 +517,132 @@ def run_graph_part(checked_notes, graph_path, arguments):
     return graph
 
 
+def write_label_check_file(graph, check_path):
+    """Write a CSV file for the hand check of the labels (the Stage 3 result for idea 3).
+
+    One row per labelled link, strongest first. Open it in a spreadsheet, read
+    the notes, and write "yes" or "no" in the empty "correct" column.
+
+    Args:
+        graph (dict): The graph, after RelationLabeler.label_graph.
+        check_path (pathlib.Path): Where to write the CSV file.
+
+    Returns:
+        int: How many rows were written.
+
+    Example:
+        number_of_rows = write_label_check_file(graph, check_path)
+    """
+    # Look up notes by their id, to show each link's notes.
+    note_by_id = {}
+    for note in graph["notes"]:
+        note_by_id[note["note_id"]] = note
+
+    check_path.parent.mkdir(parents=True, exist_ok=True)
+    number_of_rows = 0
+    with open(check_path, "w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["number", "from", "label", "to", "weight", "only_old_notes", "notes", "correct"])
+
+        for link in graph["links"]:
+            if link["label"] is None:
+                continue
+
+            # The notes of this link, joined into one cell.
+            note_texts = []
+            for note_id in link["note_ids"]:
+                note = note_by_id[note_id]
+                status_text = ""
+                if note.get("status") == "OLD":
+                    status_text = " (OLD)"
+                note_texts.append(f"{note['text']}{status_text}")
+
+            number_of_rows = number_of_rows + 1
+            from_name = graph["nodes"][link["label_from"]]["name"]
+            to_name = graph["nodes"][link["label_to"]]["name"]
+            writer.writerow([
+                number_of_rows,
+                from_name,
+                link["label"],
+                to_name,
+                link["weight"],
+                link["only_old_notes"],
+                " | ".join(note_texts),
+                "",
+            ])
+
+    return number_of_rows
+
+
+def run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments):
+    """Part 4: label every link (borrowed idea 3), save the graph with its labels, and print the result.
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        graph (dict): The graph from Part 3 (or the saved graph).
+        graph_path (pathlib.Path): Where the labelled graph is saved (same file as Part 3).
+        labels_path (pathlib.Path): The label file, so labels can be reused.
+        check_path (pathlib.Path): The CSV file for the hand check.
+        arguments (argparse.Namespace): The terminal settings (fresh, verbose).
+
+    Returns:
+        dict: The labelled graph.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (labels made so far are saved).
+
+    Example:
+        graph = run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments)
+    """
+    print_title("Part 4: relation labels")
+
+    # Step 1: label the links (saved labels of unchanged links are reused).
+    relation_labeler = RelationLabeler(groq_client, verbose=arguments.verbose)
+    graph = relation_labeler.label_graph(graph, labels_path=labels_path, start_fresh=arguments.fresh)
+
+    # Step 2: save the graph again, now with its labels, and write the hand-check file.
+    graph_builder = GraphBuilder(verbose=False)
+    graph_builder.save_graph(graph, graph_path)
+    number_of_rows = write_label_check_file(graph, check_path)
+
+    # Step 3: the summary.
+    number_labelled = relation_labeler.number_of_new_labels + relation_labeler.number_of_reused_labels
+    print()
+    print(
+        f"  Links: {len(graph['links'])} | labelled: {number_labelled} "
+        f"(new {relation_labeler.number_of_new_labels}, reused {relation_labeler.number_of_reused_labels}) "
+        f"| missing: {relation_labeler.number_of_missing_labels} "
+        f"| helper calls: {relation_labeler.number_of_helper_calls} "
+        f"| unreadable replies: {relation_labeler.number_of_unreadable_replies}"
+    )
+
+    # Step 4: the labels of the strongest links.
+    print()
+    print("  Labels (strongest links first):")
+    print(f"    {'Weight':>6}  Label")
+    print(f"    {'-' * 6}  {'-' * 50}")
+    number_printed = 0
+    for link in graph["links"]:
+        if number_printed >= config.GRAPH_TEST_TOP_ITEMS:
+            break
+        if link["label"] is None:
+            continue
+
+        from_name = graph["nodes"][link["label_from"]]["name"]
+        to_name = graph["nodes"][link["label_to"]]["name"]
+        old_text = ""
+        if link["only_old_notes"]:
+            old_text = "  (OLD notes only)"
+        print(f"    {link['weight']:>6.2f}  {from_name} -> {link['label']} -> {to_name}{old_text}")
+        number_printed = number_printed + 1
+
+    # Step 5: where everything is.
+    print()
+    print(f"  Hand check: {config.show_path(check_path)} ({number_of_rows} labels; write yes or no in the \"correct\" column)")
+    print(f"  Saved: {config.show_path(graph_path)} and {config.show_path(labels_path)}")
+    return graph
+
+
 def get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check):
     """Return the checked notes for Part 3: reuse the saved ones if they still match, else run Part 2.
 
@@ -603,6 +736,15 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
     notes_path = config.GRAPH_RESULTS_FOLDER / f"notes_{notes_file_name}.json"
     checked_path = config.GRAPH_RESULTS_FOLDER / f"checked_notes_{results_file_name}_{arguments.compare_with}.json"
     graph_path = config.GRAPH_RESULTS_FOLDER / f"graph_{results_file_name}_{arguments.compare_with}.json"
+    labels_path = config.GRAPH_RESULTS_FOLDER / f"labels_{results_file_name}_{arguments.compare_with}.json"
+    check_path = config.GRAPH_RESULTS_FOLDER / f"label_check_{results_file_name}_{arguments.compare_with}.csv"
+
+    # Part 4 alone, on the saved graph: no need to load notes or build the graph.
+    if arguments.part == "labels" and graph_path.exists():
+        graph = GraphBuilder(verbose=arguments.verbose).load_graph(graph_path)
+        print(f"Using the saved graph from {config.show_path(graph_path)} ({len(graph['links'])} links)")
+        run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments)
+        return
 
     # Part 1: notes.
     notes = get_notes(groq_client, turns, notes_path, arguments, start_fresh_notes)
@@ -624,7 +766,12 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
     checked_notes = get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check)
 
     # Part 3: graph (no model calls).
-    run_graph_part(checked_notes, graph_path, arguments)
+    graph = run_graph_part(checked_notes, graph_path, arguments)
+    if arguments.part == "graph":
+        return
+
+    # Part 4: relation labels (with --part all, or --part labels when no graph was saved yet).
+    run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments)
 
 
 # ------------------------------------------------------------------
@@ -989,11 +1136,12 @@ def parse_arguments():
     )
     parser.add_argument(
         "--part",
-        choices=["all", "notes", "outdated", "graph"],
+        choices=["all", "notes", "outdated", "graph", "labels"],
         default="all",
-        help="all = notes, then new or old fact, then graph; notes = Part 1 only; outdated = Part 2 "
-             "only (on the saved notes); graph = Part 3 only (on the saved checked notes, no model "
-             "calls). Not used with --source longmemeval. (Default: all)",
+        help="all = notes, then new or old fact, then graph, then labels; notes = Part 1 only; "
+             "outdated = Part 2 only (on the saved notes); graph = Part 3 only (on the saved checked "
+             "notes, no model calls); labels = Part 4 only (on the saved graph). Not used with "
+             "--source longmemeval. (Default: all)",
     )
 
     # LoCoMo only.
@@ -1064,7 +1212,8 @@ def parse_arguments():
         "--fresh",
         action="store_true",
         help="locomo: make the notes and the outdated check again (instead of reusing the saved "
-             "ones). longmemeval: check every question again (saved notes are still reused).",
+             "ones). labels: make every label again. longmemeval: check every question again "
+             "(saved notes are still reused).",
     )
     parser.add_argument(
         "--verbose",

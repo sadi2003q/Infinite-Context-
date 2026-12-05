@@ -93,7 +93,8 @@ class GraphBuilder:
                "name_a": "Max", "name_b": "Melanie",
                "weight": 1.95, "note_count": 2,
                "note_ids": [...], "turn_numbers": [...],
-               "only_old_notes": False, "label": None},
+               "only_old_notes": False,
+               "label": None, "label_from": None, "label_to": None},
               ...
           ],
           "notes": [...]                  the notes used, so Stage 4 can go from
@@ -104,8 +105,9 @@ class GraphBuilder:
     so "MacBook Air" and "Macbook air" become ONE node. The "name" keeps the
     first spelling seen, for printing.
 
-    The "label" of every link stays None here. Borrowed idea 3 (relation labels,
-    for example Melanie -> "owns" -> Max) is added later by relation_labeler.py.
+    The "label", "label_from" and "label_to" of every link stay None here.
+    Borrowed idea 3 (relation labels, for example Melanie -> "owns" -> Max) fills
+    them in later, in relation_labeler.py.
 
     Attributes:
         verbose (bool): If True, every function prints what it received and returned.
@@ -682,6 +684,8 @@ class GraphBuilder:
                 "turn_numbers": turn_numbers,
                 "only_old_notes": only_old_notes,
                 "label": None,
+                "label_from": None,
+                "label_to": None,
             })
 
         # Strongest links first.

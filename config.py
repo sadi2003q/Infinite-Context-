@@ -304,6 +304,17 @@ LINK_FADE_HALF_LIFE_DAYS = 90
 # "What laptop did I use before?" need them. 0 = leave OLD notes out of the graph.
 OLD_NOTE_LINK_FACTOR = 0.5
 
+# Stage 3, relation labels (graph/relation_labeler.py, borrowed idea 3).
+# How many links are sent to the helper model in ONE call (fewer calls, but a
+# very long list can make the model skip links; skipped links are tried again).
+RELATION_LINKS_PER_CALL = 10
+
+# The most notes shown for one link (the newest ones are kept).
+RELATION_MAX_NOTES_PER_LINK = 3
+
+# Longer labels are cut to this many words.
+RELATION_MAX_LABEL_WORDS = 5
+
 # Graph test: how many of the strongest links and most connected things to print.
 GRAPH_TEST_TOP_ITEMS = 10
 
