@@ -12,12 +12,18 @@ How it works, for each new note:
     1. Find the older notes worth comparing with. By default these are only the
        current notes from earlier turns that share a mention with the new note
        (the same person or thing). This is borrowed idea 2 (research_plan.md,
-       section 7b): fewer comparisons, so fewer and smaller helper-model calls.
-    2. Ask the helper model ONE question: "which of these older notes does the
-       new note replace, and what changed (old value -> new value)?"
-    3. Mark the notes it names as OLD, keeping what changed. A note named without
-       a clear change is ignored. When the model is unsure, it names nothing, so
-       the old note stays current.
+       section 7b): fewer comparisons, so fewer and smaller model calls.
+    2. Ask the checking model, in ONE call, two yes/no questions for EVERY older
+       note: "same detail?" and "can both be true now?" (small questions are
+       easier for a model to get right than one big "which notes are replaced?").
+    3. The CODE decides: a note is marked OLD only if "same detail" is yes AND
+       "both true now" is no AND an old and a new value are given. What changed
+       is kept on the OLD note. Anything unclear keeps the old note current.
+
+Which model does the check (config.OUTDATED_CHECK_MODEL, or --outdated-model):
+    "helper" - gpt-oss-20b (config.HELPER_MODEL_NAME), the plan's default
+    "main"   - Qwen 27B (config.MAIN_MODEL_NAME); shares the main model's daily budget
+    "judge"  - gpt-oss-120b (config.JUDGE_MODEL_NAME); shares the judge's daily budget
 
 How to use it:
 
@@ -40,49 +46,76 @@ from harness.groq_client import make_messages
 
 
 # ------------------------------------------------------------------
-# The instructions given to the helper model
+# The models that can do the check, with their settings from config.py
+# ------------------------------------------------------------------
+# Every choice uses the same output limit (config.OUTDATED_CHECK_MAX_OUTPUT_TOKENS),
+# because a reply with one judgement per older note (plus the model's thinking)
+# is longer than a judge's one-word answer.
+OUTDATED_CHECK_MODEL_SETTINGS = {
+    "helper": {
+        "model_name": config.HELPER_MODEL_NAME,
+        "temperature": config.HELPER_MODEL_TEMPERATURE,
+        "extra_settings": config.HELPER_MODEL_EXTRA_SETTINGS,
+    },
+    "main": {
+        "model_name": config.MAIN_MODEL_NAME,
+        "temperature": config.MAIN_MODEL_TEMPERATURE,
+        "extra_settings": config.MAIN_MODEL_EXTRA_SETTINGS,
+    },
+    "judge": {
+        "model_name": config.JUDGE_MODEL_NAME,
+        "temperature": config.JUDGE_MODEL_TEMPERATURE,
+        "extra_settings": config.JUDGE_MODEL_EXTRA_SETTINGS,
+    },
+}
+
+
+# ------------------------------------------------------------------
+# The instructions given to the checking model
 # ------------------------------------------------------------------
 # Our own first prompt. Borrowed idea 6 (research_plan.md, section 7b) may later
 # compare it with a prompt based on AriGraph's outdated-check prompt.
 OUTDATED_CHECK_SYSTEM_PROMPT = """You keep a memory of notes about people up to date.
 You get ONE new note and a numbered list of older notes.
 
-Say which older notes the new note REPLACES. An older note is replaced ONLY when
-all three are true:
-  1. both notes are about the SAME person and the SAME detail (the same pet count,
-     the same laptop, the same job, the same home, the same plan...),
-  2. the new note gives a DIFFERENT value for that detail,
-  3. the two values cannot both be true now (the old one has stopped being true).
+For EVERY older note, answer two yes/no questions:
 
-Replaced (examples):
-- "Melanie has no pets." is replaced by "Melanie adopted a puppy named Max."
-  (detail: Melanie's pets; "no pets" -> "a puppy named Max")
-- "The user owns 3 bikes." is replaced by "The user owns 4 bikes."
-  (detail: number of bikes; "3" -> "4")
-- "Caroline uses an old Windows laptop." is replaced by "Caroline replaced her laptop with a MacBook Air."
-  (detail: Caroline's laptop; "Windows laptop" -> "MacBook Air")
+  same_detail   - Is the older note about the SAME person and the SAME detail as
+                  the new note? (the same pet count, the same laptop, the same job,
+                  the same home, the same goal or plan...)
+  both_true_now - Can the older note and the new note BOTH be true right now?
+                  Answer true when the new note only adds something, says the same
+                  thing in other words, describes a different thing or event, or
+                  tells a memory from the past.
 
-NOT replaced (both can be true at the same time):
-- "Jolene has a snake named Susie." and "Jolene's second snake Seraphim slept next to her."
-  (owning one more thing does not remove the first one)
-- "Deborah's photo shows her parents' wedding." and "Deborah shares a photo of a window seat."
-  (different photos, different events)
-- "Deborah loves helping people find peace through yoga." and "Deborah loves sharing yoga with others."
-  (the same idea said in other words, or one more detail)
-- "Melanie likes painting." and "Melanie painted a sunset at the beach."
-- "The user has a dog." and "The user's dog is named Max."
+Only when same_detail is true AND both_true_now is false, also give old_value and
+new_value: the old and the new value of that detail.
 
-Most new notes replace NOTHING. If you are not sure, do NOT list the note.
+Examples:
+- old "Melanie has no pets."  new "Melanie adopted a puppy named Max."
+  -> same_detail true, both_true_now false, old_value "no pets", new_value "a puppy named Max"
+- old "User aims to reach level 100 in Apex Legends."  new "User aims to hit level 150."
+  -> same_detail true, both_true_now false, old_value "level 100", new_value "level 150"
+- old "The user owns 3 bikes."  new "The user owns 4 bikes."
+  -> same_detail true, both_true_now false, old_value "3 bikes", new_value "4 bikes"
+- old "Jolene has a snake named Susie."  new "Jolene's snake Seraphim slept next to her."
+  -> same_detail false (a second snake, not a change), both_true_now true
+- old "Deborah's mother passed away."  new "Deborah's mother sat by the window every night."
+  -> both_true_now true (the new note is a memory from the past)
+- old "Deborah's photo shows her parents' wedding."  new "Deborah shares a photo of a window seat."
+  -> same_detail false (different photos), both_true_now true
+- old "Melanie likes painting."  new "Melanie painted a sunset at the beach."
+  -> same_detail false, both_true_now true
 
-For every replaced note, say what changed: the old value and the new value.
-
-Reply with JSON only, no other text:
-{"replaced": [{"number": 1, "old_value": "no pets", "new_value": "a puppy named Max"}]}
-If the new note replaces nothing, reply: {"replaced": []}"""
+Answer for every older note, in order. Reply with JSON only, no other text:
+{"judgements": [
+  {"number": 1, "same_detail": true, "both_true_now": false, "old_value": "no pets", "new_value": "a puppy named Max"},
+  {"number": 2, "same_detail": false, "both_true_now": true, "old_value": "", "new_value": ""}
+]}"""
 
 
 class OutdatedNoteChecker:
-    """Marks older notes as OLD when a newer note replaces them, using the helper model.
+    """Marks older notes as OLD when a newer note replaces them, using a checking model.
 
     Attributes:
         groq_client (GroqClient): The shared Groq client (harness/groq_client.py).
@@ -90,15 +123,16 @@ class OutdatedNoteChecker:
         compare_with (str): Which older notes a new note is compared with:
             "shared_mentions" (only notes sharing a mention; borrowed idea 2) or
             "all_notes" (every current note from earlier turns).
-        max_older_notes (int): The most older notes sent in one helper call
+        max_older_notes (int): The most older notes sent in one call
             (the most recent ones are kept).
-        number_of_helper_calls (int): Helper-model calls made by this checker.
+        check_model (str): Which model does the check: "helper", "main" or "judge".
+        number_of_model_calls (int): Calls to the checking model made by this checker.
         number_of_skipped_notes (int): New notes with no older note to compare
-            with, so no helper call was needed.
+            with, so no model call was needed.
         number_of_unreadable_replies (int): Replies that were not valid JSON.
         number_of_notes_marked_old (int): Notes marked OLD so far.
-        number_of_dropped_replacements (int): Replacements the model named without a
-            clear change (no old or new value, or the same value twice); they are
+        number_of_dropped_replacements (int): Answers that were not clear (not
+            true/false, or "replaced" without a clear old and new value); they are
             ignored, so the older note stays current.
 
     Example:
@@ -112,6 +146,7 @@ class OutdatedNoteChecker:
         verbose=False,
         compare_with=config.OUTDATED_COMPARE_WITH,
         max_older_notes=config.OUTDATED_MAX_OLDER_NOTES,
+        check_model=config.OUTDATED_CHECK_MODEL,
     ):
         """Get the checker ready. No model call is made here.
 
@@ -122,28 +157,33 @@ class OutdatedNoteChecker:
                 what it returned. Default: False.
             compare_with (str): "shared_mentions" or "all_notes".
                 Default: config.OUTDATED_COMPARE_WITH ("shared_mentions").
-            max_older_notes (int): The most older notes in one helper call. Must be
+            max_older_notes (int): The most older notes in one call. Must be
                 1 or more. Default: config.OUTDATED_MAX_OLDER_NOTES (15).
+            check_model (str): "helper", "main" or "judge" (see the top of this file).
+                Default: config.OUTDATED_CHECK_MODEL ("helper").
 
         Returns:
             None.
 
         Raises:
-            ValueError: If compare_with is not one of the two allowed values.
+            ValueError: If compare_with or check_model is not an allowed value.
 
         Example:
             checker = OutdatedNoteChecker(groq_client, verbose=True)
         """
         if compare_with not in ["shared_mentions", "all_notes"]:
             raise ValueError(f"compare_with must be 'shared_mentions' or 'all_notes', not '{compare_with}'")
+        if check_model not in OUTDATED_CHECK_MODEL_SETTINGS:
+            raise ValueError(f"check_model must be 'helper', 'main' or 'judge', not '{check_model}'")
 
         self.groq_client = groq_client
         self.verbose = verbose
         self.compare_with = compare_with
         self.max_older_notes = max_older_notes
+        self.check_model = check_model
 
         # Simple counters for the summary at the end of a run.
-        self.number_of_helper_calls = 0
+        self.number_of_model_calls = 0
         self.number_of_skipped_notes = 0
         self.number_of_unreadable_replies = 0
         self.number_of_notes_marked_old = 0
@@ -198,9 +238,9 @@ class OutdatedNoteChecker:
 
         Steps (each one is a private function below):
             1. _find_older_notes   - pick the older notes worth comparing with
-            2. _build_prompt       - write the message for the helper model
-            3. _ask_helper_model   - send it and get the reply text
-            4. _parse_reply        - read which older notes are replaced, and what changed
+            2. _build_prompt       - write the message for the checking model
+            3. _ask_check_model    - send it to the checking model and get the reply text
+            4. _parse_reply        - read the yes/no answers; keep only clear replacements
             5. _mark_old           - mark those notes as OLD, keeping the reason
 
         Args:
@@ -223,12 +263,12 @@ class OutdatedNoteChecker:
         older_notes = self._find_older_notes(new_note, existing_notes)
         if len(older_notes) == 0:
             self.number_of_skipped_notes = self.number_of_skipped_notes + 1
-            self._print("check_new_note", "no older note to compare with; no helper call")
+            self._print("check_new_note", "no older note to compare with; no model call")
             return []
 
-        # Steps 2 to 4: ask the helper model which older notes are replaced.
+        # Steps 2 to 4: ask the checking model about every older note.
         prompt_text = self._build_prompt(new_note, older_notes)
-        reply_text = self._ask_helper_model(prompt_text)
+        reply_text = self._ask_check_model(prompt_text)
         replacements = self._parse_reply(reply_text, len(older_notes))
 
         # Step 5: mark them as OLD, with what changed. The list numbers start at 1.
@@ -301,7 +341,7 @@ class OutdatedNoteChecker:
         return older_notes
 
     def _build_prompt(self, new_note, older_notes):
-        """Write the user message for the helper model: the new note, then the numbered older notes.
+        """Write the user message for the checking model: the new note, then the numbered older notes.
 
         Args:
             new_note (dict): The new note.
@@ -327,8 +367,8 @@ class OutdatedNoteChecker:
         self._print("_build_prompt", f"prompt:\n{self._indent(prompt_text)}")
         return prompt_text
 
-    def _ask_helper_model(self, prompt_text):
-        """Send the prompt to the helper model and return the text of its reply.
+    def _ask_check_model(self, prompt_text):
+        """Send the prompt to the checking model (helper, main or judge) and return its reply text.
 
         Args:
             prompt_text (str): The user message (from _build_prompt).
@@ -337,36 +377,47 @@ class OutdatedNoteChecker:
             str: The reply text (thinking removed by groq_client).
 
         Raises:
-            AllKeysUsedUpError: If every Groq key is used up for today.
+            AllKeysUsedUpError: If every Groq key is used up for today for this model.
 
         Example:
-            reply_text = checker._ask_helper_model(prompt_text)
-            # -> '{"replaced": [1]}'
+            reply_text = checker._ask_check_model(prompt_text)
+            # -> '{"judgements": [{"number": 1, "same_detail": true, "both_true_now": false, ...}]}'
         """
+        model_settings = OUTDATED_CHECK_MODEL_SETTINGS[self.check_model]
         messages = make_messages(OUTDATED_CHECK_SYSTEM_PROMPT, prompt_text)
-        reply = self.groq_client.ask_helper_model(messages)
-        self.number_of_helper_calls = self.number_of_helper_calls + 1
 
-        self._print("_ask_helper_model", f"reply: {reply.text}")
+        reply = self.groq_client.ask(
+            messages=messages,
+            model_name=model_settings["model_name"],
+            role=f"outdated_check_{self.check_model}",
+            temperature=model_settings["temperature"],
+            max_output_tokens=config.OUTDATED_CHECK_MAX_OUTPUT_TOKENS,
+            extra_settings=model_settings["extra_settings"],
+        )
+        self.number_of_model_calls = self.number_of_model_calls + 1
+
+        self._print("_ask_check_model", f"reply ({model_settings['model_name']}): {reply.text}")
         return reply.text
 
     def _parse_reply(self, reply_text, number_of_older_notes):
-        """Read which older notes are replaced, and what changed, from the helper model's reply.
+        """Read the yes/no answers from the reply, and keep only the clear replacements.
 
         The reply should be JSON like
-            {"replaced": [{"number": 1, "old_value": "no pets", "new_value": "a puppy named Max"}]}
+            {"judgements": [{"number": 1, "same_detail": true, "both_true_now": false,
+                             "old_value": "no pets", "new_value": "a puppy named Max"}]}
         Only the part from the first "{" to the last "}" is read.
 
-        A replacement is kept only if it has a valid number AND a clear change:
-        a non-empty old value and a non-empty new value that are different.
-        Anything else is ignored ("when unsure, keep the old note current"):
-            - numbers outside the list, repeats, and entries that are not numbers,
-            - a bare number with no old and new value (counted as dropped),
-            - the same old and new value (counted as dropped).
+        The CODE decides (not the model): an older note is replaced only if
+            same_detail is true  AND  both_true_now is false  AND
+            old_value and new_value are both given and different.
+        Everything else keeps the older note current ("when unsure, keep"):
+            - numbers outside the list, repeats, entries that are not dictionaries,
+            - answers that are not true/false (counted as dropped),
+            - a "replaced" answer with no clear old and new value (counted as dropped).
         A reply that cannot be read gives [].
 
         Args:
-            reply_text (str): The reply text (from _ask_helper_model).
+            reply_text (str): The reply text (from _ask_check_model).
             number_of_older_notes (int): How many older notes were in the list.
 
         Returns:
@@ -374,8 +425,10 @@ class OutdatedNoteChecker:
                 in order. Can be [].
 
         Example:
-            checker._parse_reply('{"replaced": [{"number": 1, "old_value": "3", "new_value": "4"}, 2]}', 3)
-            # -> [{"number": 1, "old_value": "3", "new_value": "4"}]   (2 has no change, dropped)
+            checker._parse_reply('{"judgements": [{"number": 1, "same_detail": true, '
+                                 '"both_true_now": false, "old_value": "3", "new_value": "4"}, '
+                                 '{"number": 2, "same_detail": false, "both_true_now": true}]}', 2)
+            # -> [{"number": 1, "old_value": "3", "new_value": "4"}]
         """
         # Step 1: cut out the JSON part and read it.
         start_position = reply_text.find("{")
@@ -394,40 +447,53 @@ class OutdatedNoteChecker:
             self._print("_parse_reply", "WARNING: unreadable reply; nothing marked OLD")
             return []
 
-        raw_entries = reply_content.get("replaced", [])
-        if not isinstance(raw_entries, list):
-            raw_entries = []
+        raw_judgements = reply_content.get("judgements", [])
+        if not isinstance(raw_judgements, list):
+            raw_judgements = []
 
-        # Step 2: keep only entries with a valid number and a clear change.
+        # Step 2: go through the answers, one older note at a time.
         replacements = []
         used_numbers = []
-        for raw_entry in raw_entries:
-
-            # A bare number (no old and new value) is not a clear change.
-            if not isinstance(raw_entry, dict):
-                self.number_of_dropped_replacements = self.number_of_dropped_replacements + 1
-                self._print("_parse_reply", f"dropped (no change given): {raw_entry}")
+        for raw_judgement in raw_judgements:
+            if not isinstance(raw_judgement, dict):
                 continue
 
-            number = raw_entry.get("number")
+            number = raw_judgement.get("number")
             if not isinstance(number, int) or isinstance(number, bool):
                 continue
             if number < 1 or number > number_of_older_notes:
                 continue
             if number in used_numbers:
                 continue
+            used_numbers.append(number)
 
-            old_value = str(raw_entry.get("old_value", "")).strip()
-            new_value = str(raw_entry.get("new_value", "")).strip()
+            same_detail = raw_judgement.get("same_detail")
+            both_true_now = raw_judgement.get("both_true_now")
+
+            # Both answers must be real true/false values.
+            if not isinstance(same_detail, bool) or not isinstance(both_true_now, bool):
+                self.number_of_dropped_replacements = self.number_of_dropped_replacements + 1
+                self._print("_parse_reply", f"dropped (answers are not true/false): {raw_judgement}")
+                continue
+
+            # The code's rule: same detail, and the two cannot both be true now.
+            if not same_detail or both_true_now:
+                continue
+
+            # A replacement must say clearly what changed.
+            old_value = str(raw_judgement.get("old_value", "")).strip()
+            new_value = str(raw_judgement.get("new_value", "")).strip()
             if old_value == "" or new_value == "" or old_value.lower() == new_value.lower():
                 self.number_of_dropped_replacements = self.number_of_dropped_replacements + 1
-                self._print("_parse_reply", f"dropped (no clear change): {raw_entry}")
+                self._print("_parse_reply", f"dropped (no clear change): {raw_judgement}")
                 continue
 
             replacements.append({"number": number, "old_value": old_value, "new_value": new_value})
-            used_numbers.append(number)
 
-        self._print("_parse_reply", f"replacements kept: {replacements}")
+        self._print(
+            "_parse_reply",
+            f"{len(used_numbers)} of {number_of_older_notes} older notes answered; replacements kept: {replacements}",
+        )
         return replacements
 
     def _mark_old(self, old_note, new_note, change_text):

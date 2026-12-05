@@ -68,16 +68,20 @@ Rules:
    understand words like "he", "it" or "that one".
 2. Write each note as one short sentence in the third person, using names.
    Never write "I", "me" or "you". Example: "Melanie adopted a puppy named Max."
-3. Skip greetings, small talk, thanks, and questions that give no new information.
+3. Keep every exact value: numbers, counts, amounts, prices, times, levels, dates,
+   names and titles. Write "User added 15 autographed baseballs to their collection",
+   never just "User added autographed baseballs". Later questions often ask for
+   exactly these values, and updates are found by comparing them.
+4. Skip greetings, small talk, thanks, and questions that give no new information.
    If there is nothing worth remembering, return an empty list.
-4. "mentions" lists the people, pets, places and things the note is about, 1 to 4
+5. "mentions" lists the people, pets, places and things the note is about, 1 to 4
    words each. Include the speaker when the note is about them.
-5. Use ONE name for each person or thing, for the whole chat:
+6. Use ONE name for each person or thing, for the whole chat:
    - If it is in NAMES ALREADY USED, copy that name exactly.
    - People known only by their family role: write "<name>'s mother", "<name>'s
      husband", "<name>'s parents" (never "mom", "mother", "her mom", "her husband").
    - Use the singular: "photo", not "photos".
-6. Mentions are only people, pets, places, objects, groups, activities and named
+7. Mentions are only people, pets, places, objects, groups, activities and named
    things. Do NOT list dates, years, numbers, feelings or vague words
    ("1993", "last week", "joy", "peace", "others", "something").
 

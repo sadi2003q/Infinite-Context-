@@ -283,8 +283,20 @@ GRAPH_TEST_DEFAULT_SOURCE = "sample"
 #   "all_notes"       - every current note from earlier turns (for comparison)
 OUTDATED_COMPARE_WITH = "shared_mentions"
 
-# The most older notes sent to the helper model in one call (the most recent are kept).
+# The most older notes sent to the checking model in one call (the most recent are kept).
 OUTDATED_MAX_OLDER_NOTES = 15
+
+# Which model does the outdated check (graph/outdated_note_checker.py):
+#   "helper" - gpt-oss-20b (HELPER_MODEL_NAME), the plan's default for memory writing
+#   "main"   - Qwen 27B (MAIN_MODEL_NAME); uses the MAIN model's daily budget,
+#              which the Phase 1 baseline also needs
+#   "judge"  - gpt-oss-120b (JUDGE_MODEL_NAME); uses the judge's daily budget
+# The three are compared on the same saved notes before one is chosen.
+OUTDATED_CHECK_MODEL = "helper"
+
+# The most tokens the checking model may write in one reply (its thinking counts
+# too). One judgement per older note needs more room than a one-word answer.
+OUTDATED_CHECK_MAX_OUTPUT_TOKENS = 4096
 
 # Graph test with --source longmemeval: how many knowledge-update development
 # questions to use. 0 = all of them.

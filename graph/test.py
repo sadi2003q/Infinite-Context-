@@ -401,7 +401,7 @@ def write_old_check_file(pairs, check_path):
             ])
 
 
-def run_outdated_part(groq_client, notes, checked_path, compare_with, show_tables, verbose, expected_replacements):
+def run_outdated_part(groq_client, notes, checked_path, compare_with, check_model, show_tables, verbose, expected_replacements):
     """Part 2: check each note against the older notes, mark replaced ones OLD, save and print.
 
     Args:
@@ -409,6 +409,7 @@ def run_outdated_part(groq_client, notes, checked_path, compare_with, show_table
         notes (list of dict): Notes from Part 1 (not changed; a copy is checked).
         checked_path (pathlib.Path): Where the checked notes are saved.
         compare_with (str): "shared_mentions" or "all_notes".
+        check_model (str): Which model does the check: "helper", "main" or "judge".
         show_tables (bool): True = print every note with its status (short chats).
         verbose (bool): If True, OutdatedNoteChecker prints every step.
         expected_replacements (list of tuple or None): (old turn, new turn) pairs we
@@ -421,12 +422,12 @@ def run_outdated_part(groq_client, notes, checked_path, compare_with, show_table
         AllKeysUsedUpError: If every Groq key is used up for today.
 
     Example:
-        checked_notes = run_outdated_part(groq_client, notes, checked_path, "shared_mentions", True, False, None)
+        checked_notes = run_outdated_part(groq_client, notes, checked_path, "shared_mentions", "helper", True, False, None)
     """
-    print_title(f"Part 2: new or old fact? (compare with: {compare_with})")
+    print_title(f"Part 2: new or old fact? (compare with: {compare_with} | checking model: {check_model})")
 
     # Step 1: check every note, on a copy so the Part 1 notes stay unchanged.
-    checker = OutdatedNoteChecker(groq_client, verbose=verbose, compare_with=compare_with)
+    checker = OutdatedNoteChecker(groq_client, verbose=verbose, compare_with=compare_with, check_model=check_model)
     checked_notes = checker.check_all_notes(copy.deepcopy(notes))
     save_json_file(checked_path, checked_notes)
 
@@ -462,7 +463,7 @@ def run_outdated_part(groq_client, notes, checked_path, compare_with, show_table
     # Step 6: the summary.
     print()
     print(
-        f"  OLD notes: {len(pairs)} of {len(checked_notes)} | helper calls: {checker.number_of_helper_calls} "
+        f"  OLD notes: {len(pairs)} of {len(checked_notes)} | model calls: {checker.number_of_model_calls} "
         f"({checker.number_of_skipped_notes} notes needed no call) "
         f"| marks dropped (no clear change): {checker.number_of_dropped_replacements} "
         f"| unreadable replies: {checker.number_of_unreadable_replies}"
@@ -765,7 +766,7 @@ def get_checked_notes(groq_client, notes, checked_path, arguments, expected_repl
 
     show_tables = arguments.source == "sample"
     return run_outdated_part(
-        groq_client, notes, checked_path, arguments.compare_with, show_tables, arguments.verbose, expected_replacements
+        groq_client, notes, checked_path, arguments.compare_with, arguments.outdated_model, show_tables, arguments.verbose, expected_replacements
     )
 
 
@@ -824,7 +825,12 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
         run_pipeline(groq_client, turns, "sample", "sample", arguments, True, EXPECTED_REPLACEMENTS)
     """
     notes_path = config.GRAPH_RESULTS_FOLDER / f"notes_{notes_file_name}.json"
-    checked_path = config.GRAPH_RESULTS_FOLDER / f"checked_notes_{results_file_name}_{arguments.compare_with}.json"
+    # The checked notes carry the checking model in their name, so the three models
+    # can be compared without overwriting each other. The graph, labels and picture
+    # always follow the last checked notes used.
+    checked_path = config.GRAPH_RESULTS_FOLDER / (
+        f"checked_notes_{results_file_name}_{arguments.compare_with}_{arguments.outdated_model}.json"
+    )
     graph_path = config.GRAPH_RESULTS_FOLDER / f"graph_{results_file_name}_{arguments.compare_with}.json"
     labels_path = config.GRAPH_RESULTS_FOLDER / f"labels_{results_file_name}_{arguments.compare_with}.json"
     check_path = config.GRAPH_RESULTS_FOLDER / f"label_check_{results_file_name}_{arguments.compare_with}.csv"
@@ -850,7 +856,7 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
     if arguments.part == "outdated":
         show_tables = arguments.source == "sample"
         run_outdated_part(
-            groq_client, notes, checked_path, arguments.compare_with, show_tables, arguments.verbose, expected_replacements
+            groq_client, notes, checked_path, arguments.compare_with, arguments.outdated_model, show_tables, arguments.verbose, expected_replacements
         )
         return
 
@@ -1090,20 +1096,34 @@ def run_longmemeval(groq_client, arguments):
         run_longmemeval(groq_client, arguments)
     """
     notes_path = config.GRAPH_RESULTS_FOLDER / "notes_longmemeval_knowledge_update.json"
-    results_path = config.GRAPH_RESULTS_FOLDER / f"outdated_longmemeval_{arguments.compare_with}.json"
+    results_path = config.GRAPH_RESULTS_FOLDER / (
+        f"outdated_longmemeval_{arguments.compare_with}_{arguments.outdated_model}.json"
+    )
 
     questions = load_knowledge_update_questions(arguments.questions)
-    print(f"Source: {len(questions)} knowledge-update questions | compare with: {arguments.compare_with}")
+    print(
+        f"Source: {len(questions)} knowledge-update questions | compare with: {arguments.compare_with} "
+        f"| checking model: {arguments.outdated_model}"
+    )
     print()
 
-    # Load saved notes (shared by both compare modes) and saved results.
-    saved_notes = load_json_file(notes_path, {})
+    # Load saved notes (shared by every compare mode and checking model) and saved results.
+    # --fresh-notes makes the notes again (for example after the note prompt changed).
+    saved_notes = {}
+    if not arguments.fresh_notes:
+        saved_notes = load_json_file(notes_path, {})
+    # New notes need a new check too, so --fresh-notes also starts the results again.
     saved_results = {}
-    if not arguments.fresh:
+    if not arguments.fresh and not arguments.fresh_notes:
         saved_results = load_json_file(results_path, {})
 
     note_extractor = NoteExtractor(groq_client, verbose=arguments.verbose)
-    checker = OutdatedNoteChecker(groq_client, verbose=arguments.verbose, compare_with=arguments.compare_with)
+    checker = OutdatedNoteChecker(
+        groq_client,
+        verbose=arguments.verbose,
+        compare_with=arguments.compare_with,
+        check_model=arguments.outdated_model,
+    )
 
     progress_bar = tqdm(questions, desc="Questions", unit="question")
     for position, (conversation, question) in enumerate(progress_bar, start=1):
@@ -1128,9 +1148,9 @@ def run_longmemeval(groq_client, arguments):
             save_json_file(notes_path, saved_notes)
 
         # Step 2: mark outdated notes on a copy, counting the helper calls.
-        calls_before = checker.number_of_helper_calls
+        calls_before = checker.number_of_model_calls
         checked_notes = checker.check_all_notes(copy.deepcopy(saved_notes[question_id]), show_progress_bar=False)
-        check_calls = checker.number_of_helper_calls - calls_before
+        check_calls = checker.number_of_model_calls - calls_before
 
         # Step 3: score and save.
         passed = score_question(checked_notes, evidence_turns)
@@ -1155,7 +1175,7 @@ def run_longmemeval(groq_client, arguments):
             print_pairs(pairs, "        ")
 
     progress_bar.close()
-    print_longmemeval_result(saved_results, questions, arguments.compare_with, results_path)
+    print_longmemeval_result(saved_results, questions, f"{arguments.compare_with}, checking model: {arguments.outdated_model}", results_path)
 
 
 def print_longmemeval_result(saved_results, questions, compare_with, results_path):
@@ -1203,7 +1223,7 @@ def print_longmemeval_result(saved_results, questions, compare_with, results_pat
     print(f"Result (compare with: {compare_with})")
     print(f"  Older version marked OLD by the newest note: {number_passed} of {number_checked} ({100 * number_passed / number_checked:.0f}%)")
     print(f"  OLD marks per question: {total_old_marks / number_checked:.1f}")
-    print(f"  Outdated-check helper calls per turn: {total_check_calls / total_evidence_turns:.2f}")
+    print(f"  Outdated-check model calls per turn: {total_check_calls / total_evidence_turns:.2f}")
     print(f"  Skipped (fewer than 2 marked turns): {number_skipped}")
     print(f"  Saved: {config.show_path(results_path)}")
 
@@ -1272,6 +1292,15 @@ def parse_arguments():
              f"(borrowed idea 2), or all notes. (Default: {config.OUTDATED_COMPARE_WITH})",
     )
 
+    parser.add_argument(
+        "--outdated-model",
+        choices=["helper", "main", "judge"],
+        default=config.OUTDATED_CHECK_MODEL,
+        help=f"Which model does the outdated check: helper = gpt-oss-20b, main = Qwen 27B (uses the "
+             f"main model's daily budget), judge = gpt-oss-120b. Each model saves its own checked "
+             f"notes, so they can be compared. (Default: {config.OUTDATED_CHECK_MODEL})",
+    )
+
     # Stage 3 settings (graph).
     parser.add_argument(
         "--link-weight-counts",
@@ -1302,6 +1331,12 @@ def parse_arguments():
         default=config.OUTDATED_TEST_DEFAULT_QUESTIONS,
         help=f"How many knowledge-update questions to use (only with --source longmemeval). "
              f"0 = all. (Default: {config.OUTDATED_TEST_DEFAULT_QUESTIONS})",
+    )
+    parser.add_argument(
+        "--fresh-notes",
+        action="store_true",
+        help="Only with --source longmemeval: make the notes again instead of reusing the saved "
+             "ones (needed after the note-extraction prompt changes).",
     )
     parser.add_argument(
         "--show-pairs",
