@@ -154,7 +154,8 @@ python -m harness.plain_model \
 The pipeline runs four parts in order: Part 1 makes the notes (Stage 1), Part 2
 checks which notes are new and which are now OLD (Stage 2), Part 3 builds the
 weighted graph (Stage 3, no model calls), Part 4 labels every link, for example
-Melanie -> owns -> Max (Stage 3, borrowed idea 3).
+Melanie -> owns -> Max (Stage 3, borrowed idea 3), Part 5 writes an Obsidian-style
+HTML picture of the graph to open in a browser (Stage 3, no model calls).
 
 On a small hand-written chat with 2 updates:
 
@@ -173,7 +174,8 @@ python -m graph.test \
     --turns 40
 ```
 
-Use `--part notes`, `--part outdated`, `--part graph` or `--part labels` to run one part only.
+Use `--part notes`, `--part outdated`, `--part graph`, `--part labels` or `--part picture`
+to run one part only.
 Part 4 also writes `results/graph/label_check_*.csv` for the hand check of the labels
 (write yes or no in its `correct` column).
 `--part graph` uses the saved checked notes, so graph settings can be tried for free:

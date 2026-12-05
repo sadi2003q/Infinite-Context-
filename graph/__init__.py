@@ -6,7 +6,8 @@ One file for one job:
     outdated_note_checker.py  - Stage 2: marks replaced notes as OLD (class OutdatedNoteChecker)
     graph_builder.py          - Stage 3: notes -> weighted graph, no model calls (class GraphBuilder)
     relation_labeler.py       - Stage 3: a label on every link, e.g. Melanie -> owns -> Max (class RelationLabeler)
-    test.py                   - runs the pipeline: notes -> new or old fact -> graph -> labels
+    graph_picture.py          - Stage 3: Obsidian-style HTML picture of the graph (class GraphPicture)
+    test.py                   - runs the pipeline: notes -> new or old fact -> graph -> labels -> picture
 
 Run the test from the project folder:
     python -m graph.test --source sample

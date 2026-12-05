@@ -10,6 +10,8 @@ The full pipeline, one part after the other:
     Part 4, relation labels (Stage 3, borrowed idea 3): RelationLabeler asks the
             helper model how the two ends of each link are connected
             (Melanie -> owns -> Max), and writes a file for the hand check.
+    Part 5, picture (Stage 3): GraphPicture writes an Obsidian-style HTML page of
+            the graph; open it in a browser (no model calls).
 
 Three sources of data:
     --source sample       a small hand-written chat of 8 turns with 2 updates
@@ -23,13 +25,14 @@ Three sources of data:
                           (the Stage 2 result only; --part is not used).
 
 Which parts to run (--part):
-    all       Part 1, then Part 2, then Part 3, then Part 4 (default)
+    all       Part 1, then Part 2, then Part 3, then Part 4, then Part 5 (default)
     notes     Part 1 only
     outdated  Part 2 only, on the saved notes
     graph     Part 3 only, on the saved checked notes (no model calls at all,
               so you can try graph settings for free)
     labels    Part 4 only, on the saved graph (labels already made for the
               same notes are reused, so a rerun costs nothing)
+    picture   Part 5 only, on the saved graph (with its labels, if made)
 
 Run it from the project folder, for example:
 
@@ -60,6 +63,7 @@ import config
 from data.benchmark_format import load_split
 from data.benchmark_format import make_turn
 from graph.graph_builder import GraphBuilder
+from graph.graph_picture import GraphPicture
 from graph.note_extractor import NoteExtractor
 from graph.outdated_note_checker import OutdatedNoteChecker
 from graph.relation_labeler import RelationLabeler
@@ -643,6 +647,44 @@ def run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arg
     return graph
 
 
+def run_picture_part(graph, picture_path, title, arguments):
+    """Part 5: write the Obsidian-style HTML picture of the graph and say how to open it.
+
+    No model calls are made, so this part is free.
+
+    Args:
+        graph (dict): The graph (labelled or not).
+        picture_path (pathlib.Path): Where the .html file is written.
+        title (str): The title shown at the top of the page.
+        arguments (argparse.Namespace): The terminal settings (verbose).
+
+    Returns:
+        None.
+
+    Example:
+        run_picture_part(graph, picture_path, "Sample chat", arguments)
+    """
+    print_title("Part 5: picture")
+
+    graph_picture = GraphPicture(verbose=arguments.verbose)
+    graph_picture.make_picture(graph, picture_path, title)
+
+    # Count the labelled links, so you know if the picture will show labels.
+    number_of_labelled_links = 0
+    for link in graph["links"]:
+        if link.get("label") is not None:
+            number_of_labelled_links = number_of_labelled_links + 1
+
+    print(
+        f"  Drawn: {graph_picture.number_of_drawn_nodes} things, {graph_picture.number_of_drawn_links} links "
+        f"({number_of_labelled_links} with labels) | hidden things: {graph_picture.number_of_hidden_nodes}"
+    )
+    print(f"  Saved: {config.show_path(picture_path)}")
+    print("  Open it in your browser (needs internet the first time, to load the drawing library):")
+    print(f"    Mac:    open {config.show_path(picture_path)}")
+    print(f"    Ubuntu: xdg-open {config.show_path(picture_path)}")
+
+
 def get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check):
     """Return the checked notes for Part 3: reuse the saved ones if they still match, else run Part 2.
 
@@ -738,12 +780,17 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
     graph_path = config.GRAPH_RESULTS_FOLDER / f"graph_{results_file_name}_{arguments.compare_with}.json"
     labels_path = config.GRAPH_RESULTS_FOLDER / f"labels_{results_file_name}_{arguments.compare_with}.json"
     check_path = config.GRAPH_RESULTS_FOLDER / f"label_check_{results_file_name}_{arguments.compare_with}.csv"
+    picture_path = config.GRAPH_RESULTS_FOLDER / f"picture_{results_file_name}_{arguments.compare_with}.html"
+    picture_title = f"Graph: {results_file_name} ({arguments.compare_with})"
 
-    # Part 4 alone, on the saved graph: no need to load notes or build the graph.
-    if arguments.part == "labels" and graph_path.exists():
+    # Part 4 or Part 5 alone, on the saved graph: no need to load notes or build the graph.
+    if arguments.part in ["labels", "picture"] and graph_path.exists():
         graph = GraphBuilder(verbose=arguments.verbose).load_graph(graph_path)
         print(f"Using the saved graph from {config.show_path(graph_path)} ({len(graph['links'])} links)")
-        run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments)
+        if arguments.part == "labels":
+            run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments)
+        else:
+            run_picture_part(graph, picture_path, picture_title, arguments)
         return
 
     # Part 1: notes.
@@ -771,7 +818,13 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
         return
 
     # Part 4: relation labels (with --part all, or --part labels when no graph was saved yet).
-    run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments)
+    if arguments.part in ["all", "labels"]:
+        graph = run_labels_part(groq_client, graph, graph_path, labels_path, check_path, arguments)
+    if arguments.part == "labels":
+        return
+
+    # Part 5: picture (with --part all, or --part picture when no graph was saved yet).
+    run_picture_part(graph, picture_path, picture_title, arguments)
 
 
 # ------------------------------------------------------------------
@@ -1136,11 +1189,12 @@ def parse_arguments():
     )
     parser.add_argument(
         "--part",
-        choices=["all", "notes", "outdated", "graph", "labels"],
+        choices=["all", "notes", "outdated", "graph", "labels", "picture"],
         default="all",
-        help="all = notes, then new or old fact, then graph, then labels; notes = Part 1 only; "
-             "outdated = Part 2 only (on the saved notes); graph = Part 3 only (on the saved checked "
-             "notes, no model calls); labels = Part 4 only (on the saved graph). Not used with "
+        help="all = notes, then new or old fact, then graph, then labels, then picture; notes = "
+             "Part 1 only; outdated = Part 2 only (on the saved notes); graph = Part 3 only (on the "
+             "saved checked notes, no model calls); labels = Part 4 only (on the saved graph); "
+             "picture = Part 5 only (HTML page of the saved graph, no model calls). Not used with "
              "--source longmemeval. (Default: all)",
     )
 

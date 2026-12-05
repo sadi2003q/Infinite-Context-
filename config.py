@@ -315,6 +315,11 @@ RELATION_MAX_NOTES_PER_LINK = 3
 # Longer labels are cut to this many words.
 RELATION_MAX_LABEL_WORDS = 5
 
+# Stage 3, picture (graph/graph_picture.py): the most things (dots) drawn in the
+# HTML picture. Bigger graphs show only their most connected things, so the
+# browser stays smooth.
+GRAPH_PICTURE_MAX_NODES = 200
+
 # Graph test: how many of the strongest links and most connected things to print.
 GRAPH_TEST_TOP_ITEMS = 10
 
