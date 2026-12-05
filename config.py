@@ -265,6 +265,11 @@ NOTE_CONTEXT_TURNS_BEFORE = 2
 # graph clean.
 NOTE_MAX_MENTIONS = 5
 
+# Stage 1: how many names already used are shown to the helper model with each
+# turn (most used first), so the same person or thing keeps ONE name and ONE node
+# ("Deborah's mother", not also "mom" and "mother").
+NOTE_KNOWN_MENTIONS_SHOWN = 40
+
 # Graph test script (python -m graph.test): default data.
 #   "sample"      - a small hand-written conversation of 8 turns with 2 updates (fast, cheap)
 #   "locomo"      - the first turns of one LoCoMo development conversation
@@ -308,6 +313,10 @@ OLD_NOTE_LINK_FACTOR = 0.5
 # How many links are sent to the helper model in ONE call (fewer calls, but a
 # very long list can make the model skip links; skipped links are tried again).
 RELATION_LINKS_PER_CALL = 10
+
+# Links a reply skipped (for example a long reply that was cut off) are tried
+# once more in the same run, in smaller groups of this size.
+RELATION_RETRY_LINKS_PER_CALL = 3
 
 # The most notes shown for one link (the newest ones are kept).
 RELATION_MAX_NOTES_PER_LINK = 3

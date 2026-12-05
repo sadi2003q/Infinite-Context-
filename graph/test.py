@@ -4,7 +4,8 @@ Test script for the graph memory, Stages 1 to 3.
 The full pipeline, one part after the other:
     Part 1, note extraction (Stage 1): the chat goes in, NoteExtractor makes notes.
     Part 2, new or old fact (Stage 2): OutdatedNoteChecker compares each note with
-            the older notes and marks the ones it replaces as OLD.
+            the older notes and marks the ones it replaces as OLD (with what
+            changed), and writes a file for the hand check of the OLD marks.
     Part 3, graph (Stage 3): GraphBuilder turns the checked notes into a weighted
             graph (no model calls) and prints its main numbers.
     Part 4, relation labels (Stage 3, borrowed idea 3): RelationLabeler asks the
@@ -227,10 +228,13 @@ def print_pairs(pairs, indent):
         print_pairs(pairs, "  ")
         #   OLD  turn 1: Melanie has no pets.
         #    ->  turn 5: Melanie adopted a puppy named Max.
+        #        changed: no pets -> a puppy named Max
     """
     for old_note, new_note in pairs:
         print(f"{indent}OLD  turn {old_note['turn_number']}: {shorten(old_note['text'], 90)}")
         print(f"{indent} ->  turn {new_note['turn_number']}: {shorten(new_note['text'], 90)}")
+        if old_note.get("replaced_reason"):
+            print(f"{indent}     changed: {shorten(old_note['replaced_reason'], 90)}")
 
 
 # ------------------------------------------------------------------
@@ -362,6 +366,41 @@ def run_note_extraction_part(groq_client, turns, notes_path, start_fresh, show_t
     return notes
 
 
+def write_old_check_file(pairs, check_path):
+    """Write a CSV file for the hand check of the OLD marks (wrong OLD marks are the
+    main risk of Stage 2).
+
+    One row per OLD note. Open it in a spreadsheet, read both notes, and write
+    "yes" (the old note really stopped being true) or "no" (both can still be true)
+    in the empty "correct" column.
+
+    Args:
+        pairs (list of tuple): (old_note, new_note) pairs from find_replaced_pairs.
+        check_path (pathlib.Path): Where to write the CSV file.
+
+    Returns:
+        None.
+
+    Example:
+        write_old_check_file(pairs, check_path)
+    """
+    check_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(check_path, "w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["number", "old_turn", "old_note", "new_turn", "new_note", "what_changed", "correct"])
+
+        for number, (old_note, new_note) in enumerate(pairs, start=1):
+            writer.writerow([
+                number,
+                old_note["turn_number"],
+                old_note["text"],
+                new_note["turn_number"],
+                new_note["text"],
+                old_note.get("replaced_reason") or "",
+                "",
+            ])
+
+
 def run_outdated_part(groq_client, notes, checked_path, compare_with, show_tables, verbose, expected_replacements):
     """Part 2: check each note against the older notes, mark replaced ones OLD, save and print.
 
@@ -391,6 +430,9 @@ def run_outdated_part(groq_client, notes, checked_path, compare_with, show_table
     checked_notes = checker.check_all_notes(copy.deepcopy(notes))
     save_json_file(checked_path, checked_notes)
 
+    # The hand-check file sits next to the checked notes: old_check_<same name>.csv
+    old_check_path = checked_path.with_name(checked_path.name.replace("checked_notes_", "old_check_").replace(".json", ".csv"))
+
     # Step 2: show every note with its status (only for short chats).
     if show_tables:
         print()
@@ -414,12 +456,18 @@ def run_outdated_part(groq_client, notes, checked_path, compare_with, show_table
     if expected_replacements is not None:
         print_expected_check(pairs, expected_replacements)
 
-    # Step 5: the summary.
+    # Step 5: the hand-check file for the OLD marks.
+    write_old_check_file(pairs, old_check_path)
+
+    # Step 6: the summary.
     print()
     print(
         f"  OLD notes: {len(pairs)} of {len(checked_notes)} | helper calls: {checker.number_of_helper_calls} "
-        f"({checker.number_of_skipped_notes} notes needed no call)"
+        f"({checker.number_of_skipped_notes} notes needed no call) "
+        f"| marks dropped (no clear change): {checker.number_of_dropped_replacements} "
+        f"| unreadable replies: {checker.number_of_unreadable_replies}"
     )
+    print(f"  Hand check: {config.show_path(old_check_path)} ({len(pairs)} OLD marks; write yes or no in the \"correct\" column)")
     print(f"  Saved: {config.show_path(checked_path)}")
     return checked_notes
 
@@ -992,7 +1040,8 @@ def make_notes_for_turns(note_extractor, turns):
     all_notes = []
     for position, turn in enumerate(turns):
         previous_turns = turns[:position]
-        turn_notes = note_extractor.extract_notes_from_turn(turn, previous_turns)
+        known_mentions = note_extractor._collect_known_mentions(all_notes)
+        turn_notes = note_extractor.extract_notes_from_turn(turn, previous_turns, known_mentions)
         for note in turn_notes:
             all_notes.append(note)
     return all_notes

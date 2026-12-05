@@ -16,7 +16,9 @@ Example:
 Each label has a direction: it reads "<from> <label> <to>" as a short sentence.
 
 To save helper calls, several links are sent in ONE call
-(config.RELATION_LINKS_PER_CALL, 10 by default).
+(config.RELATION_LINKS_PER_CALL, 10 by default). Links that a reply skips (for
+example when a long reply is cut off) are tried once more in the same run, in
+smaller groups (config.RELATION_RETRY_LINKS_PER_CALL).
 
 Labels are also saved in their own file (the "label file"). When the graph is
 built again (for example with other weight settings), the links usually keep
@@ -62,19 +64,34 @@ RELATION_LABEL_SYSTEM_PROMPT = """You name how two things in a memory graph are 
 You get a numbered list of links. Each link joins two things and shows the notes
 that mention both of them.
 
-For each link, write a short label so that "<from> <label> <to>" reads as a short,
-true sentence based ONLY on its notes. Examples:
-- from "Melanie", label "owns", to "Max"                  (Melanie owns Max)
-- from "Caroline", label "studies on", to "MacBook Air"   (Caroline studies on MacBook Air)
-- from "Max", label "is a pet of", to "Melanie"           (Max is a pet of Melanie)
+For each link, write a short label so that "<from> <label> <to>" reads as a short
+sentence that the notes clearly say is true.
+
+Good examples:
+- from "Melanie", label "owns", to "Max"                     (Melanie owns Max)
+- from "Caroline", label "studies on", to "MacBook Air"      (Caroline studies on MacBook Air)
+- from "bench", label "was used by", to "Deborah's mother"   (the notes say her MOTHER sat there)
+- from "Jolene", label "talks about", to "Deborah's parents"  (Jolene is the one speaking)
+- from "pendant", label "was bought in", to "Paris"
+- from "Deborah", label "is married to", to "Deborah's husband"
+
+Bad examples (never do this):
+- "Deborah's parents mentions Jolene"   (backwards: pick the direction that is true)
+- "Deborah has mom mom"                  (do not repeat a name inside the label: use "is a child of")
+- "Paris gave pendant", "others receives yoga from yoga" (not a real, true sentence)
+- "bench is used by Deborah" when the notes say Deborah's MOTHER used it
 
 Rules:
 1. The label is 1 to 4 words, in small letters, usually a verb ("owns", "works at",
    "likes", "lives in", "is married to").
 2. "from" and "to" must be the two names of that link, written exactly as given.
-3. Notes marked OLD are no longer true. If EVERY note of a link is marked OLD,
+   Choose the direction that makes the sentence true; it can be either way.
+3. Never put the "from" or "to" name inside the label.
+4. Notes marked OLD are no longer true. If EVERY note of a link is marked OLD,
    use a past form, for example "used to study on" or "used to live in".
-4. If the notes do not say how the two things are connected, use "related to".
+5. If the notes only mention the two things together and do not say how they are
+   connected, use "related to". This is better than a wrong label.
+6. Give exactly one entry for EVERY link number, in order.
 
 Reply with JSON only, no other text, one entry per link, in exactly this shape:
 {"labels": [{"number": 1, "from": "Melanie", "label": "owns", "to": "Max"}]}"""
@@ -98,8 +115,8 @@ class RelationLabeler:
         number_of_helper_calls (int): Helper-model calls made by this labeler.
         number_of_reused_labels (int): Labels taken from the label file (no call).
         number_of_new_labels (int): Labels made by the helper model in this run.
-        number_of_missing_labels (int): Links the reply did not label (tried again
-            on the next run).
+        number_of_missing_labels (int): Links still without a label after the retry
+            (tried again on the next run).
         number_of_unreadable_replies (int): Replies that were not valid JSON.
 
     Example:
@@ -114,6 +131,7 @@ class RelationLabeler:
         links_per_call=config.RELATION_LINKS_PER_CALL,
         max_notes_per_link=config.RELATION_MAX_NOTES_PER_LINK,
         max_label_words=config.RELATION_MAX_LABEL_WORDS,
+        retry_links_per_call=config.RELATION_RETRY_LINKS_PER_CALL,
     ):
         """Get the labeler ready. No model call is made here.
 
@@ -128,6 +146,8 @@ class RelationLabeler:
                 or more. Default: config.RELATION_MAX_NOTES_PER_LINK (3).
             max_label_words (int): The most words kept in a label.
                 Default: config.RELATION_MAX_LABEL_WORDS (5).
+            retry_links_per_call (int): Links per call when skipped links are tried
+                once more. Must be 1 or more. Default: config.RELATION_RETRY_LINKS_PER_CALL (3).
 
         Returns:
             None.
@@ -148,6 +168,7 @@ class RelationLabeler:
         self.links_per_call = links_per_call
         self.max_notes_per_link = max_notes_per_link
         self.max_label_words = max_label_words
+        self.retry_links_per_call = max(1, retry_links_per_call)
 
         # Simple counters for the summary at the end of a run.
         self.number_of_helper_calls = 0
@@ -167,12 +188,13 @@ class RelationLabeler:
             2. for every link:
                  _make_link_signature - which notes (and statuses) the link has now
                  reuse the saved label if the signature is the same
-            3. the other links, in groups of links_per_call:
+            3. the other links, in groups of links_per_call (_label_groups):
                  _build_prompt        - write the message for the helper model
                  _ask_helper_model    - send it and get the reply text
                  _parse_reply         - read the labels in the reply
                  _apply_label         - put each label on its link
                then save the label file (so a stopped run loses nothing)
+            4. links a reply skipped: one more try, in groups of retry_links_per_call
 
         Args:
             graph (dict): A graph from GraphBuilder.build_graph (needs "links" and "notes").
@@ -229,37 +251,19 @@ class RelationLabeler:
         )
 
         # Step 3: label the other links, a group at a time.
-        groups = self._make_groups(links_to_label)
-        progress_bar = tqdm(groups, desc="Labelling links ", unit="call", disable=not show_progress_bar)
-        for group in progress_bar:
-            prompt_text = self._build_prompt(group, note_by_id)
-            reply_text = self._ask_helper_model(prompt_text)
-            labels_by_number = self._parse_reply(reply_text, len(group))
+        groups = self._make_groups(links_to_label, self.links_per_call)
+        skipped_links = self._label_groups(
+            groups, note_by_id, saved_labels, labels_path, "Labelling links ", show_progress_bar
+        )
 
-            # Put each label on its link, and remember it in the label file.
-            for number, link in enumerate(group, start=1):
-                reply_label = labels_by_number.get(number)
-                if reply_label is None:
-                    self.number_of_missing_labels = self.number_of_missing_labels + 1
-                    self._print("label_graph", f"no label for {link['name_a']} -- {link['name_b']} (tried again next run)")
-                    continue
-
-                self._apply_label(link, reply_label)
-                self.number_of_new_labels = self.number_of_new_labels + 1
-
-                saved_labels[self._make_link_key(link)] = {
-                    "signature": self._make_link_signature(link, note_by_id),
-                    "label": link["label"],
-                    "label_from": link["label_from"],
-                    "label_to": link["label_to"],
-                }
-
-            # Save after every call, so nothing is lost if the run stops.
-            if labels_path is not None:
-                self.save_labels(saved_labels, labels_path)
-
-            progress_bar.set_postfix(labelled=self.number_of_new_labels)
-        progress_bar.close()
+        # Step 4: links a reply skipped get ONE more try, in smaller groups.
+        if len(skipped_links) > 0:
+            self._print("label_graph", f"{len(skipped_links)} links were skipped; trying them once more")
+            retry_groups = self._make_groups(skipped_links, self.retry_links_per_call)
+            still_skipped_links = self._label_groups(
+                retry_groups, note_by_id, saved_labels, labels_path, "Retrying links  ", show_progress_bar
+            )
+            self.number_of_missing_labels = len(still_skipped_links)
 
         self._print(
             "label_graph",
@@ -320,6 +324,62 @@ class RelationLabeler:
     # ==================================================================
     # PRIVATE FUNCTIONS (small steps used inside the class)
     # ==================================================================
+    def _label_groups(self, groups, note_by_id, saved_labels, labels_path, progress_text, show_progress_bar):
+        """Label every group of links: one helper call per group, saving after each call.
+
+        Args:
+            groups (list of list): Groups of links (from _make_groups).
+            note_by_id (dict): Every note of the graph, by note id.
+            saved_labels (dict): The label file content. Changed in place.
+            labels_path (str or pathlib.Path or None): The label file (None = do not save).
+            progress_text (str): The text in front of the progress bar.
+            show_progress_bar (bool): If True, show a tqdm progress bar.
+
+        Returns:
+            list of dict: The links a reply skipped (no usable label). Can be [].
+
+        Raises:
+            AllKeysUsedUpError: If every Groq key is used up for today (labels made
+                so far are already saved).
+
+        Example:
+            skipped_links = self._label_groups(groups, note_by_id, saved_labels, labels_path, "Labelling", True)
+        """
+        skipped_links = []
+
+        progress_bar = tqdm(groups, desc=progress_text, unit="call", disable=not show_progress_bar)
+        for group in progress_bar:
+            prompt_text = self._build_prompt(group, note_by_id)
+            reply_text = self._ask_helper_model(prompt_text)
+            labels_by_number = self._parse_reply(reply_text, len(group))
+
+            # Put each label on its link, and remember it in the label file.
+            for number, link in enumerate(group, start=1):
+                reply_label = labels_by_number.get(number)
+                if reply_label is None:
+                    skipped_links.append(link)
+                    self._print("_label_groups", f"no label for {link['name_a']} -- {link['name_b']}")
+                    continue
+
+                self._apply_label(link, reply_label)
+                self.number_of_new_labels = self.number_of_new_labels + 1
+
+                saved_labels[self._make_link_key(link)] = {
+                    "signature": self._make_link_signature(link, note_by_id),
+                    "label": link["label"],
+                    "label_from": link["label_from"],
+                    "label_to": link["label_to"],
+                }
+
+            # Save after every call, so nothing is lost if the run stops.
+            if labels_path is not None:
+                self.save_labels(saved_labels, labels_path)
+
+            progress_bar.set_postfix(labelled=self.number_of_new_labels)
+        progress_bar.close()
+
+        return skipped_links
+
     def _make_link_key(self, link):
         """Make the key of a link in the label file: its two node keys joined by "|".
 
@@ -358,22 +418,23 @@ class RelationLabeler:
             signature.append([note_id, note.get("status", "current"), note["text"]])
         return signature
 
-    def _make_groups(self, links):
-        """Split the links into groups of links_per_call (one helper call per group).
+    def _make_groups(self, links, group_size):
+        """Split the links into groups of group_size (one helper call per group).
 
         Args:
             links (list of dict): The links that need a label.
+            group_size (int): Links per group. Must be 1 or more.
 
         Returns:
             list of list: The groups, in order. The last group can be smaller.
 
         Example:
-            # 23 links, links_per_call 10 -> 3 groups of 10, 10 and 3 links
-            groups = self._make_groups(links)
+            # 23 links, group size 10 -> 3 groups of 10, 10 and 3 links
+            groups = self._make_groups(links, 10)
         """
         groups = []
-        for start_position in range(0, len(links), self.links_per_call):
-            group = links[start_position:start_position + self.links_per_call]
+        for start_position in range(0, len(links), group_size):
+            group = links[start_position:start_position + group_size]
             groups.append(group)
 
         self._print("_make_groups", f"{len(links)} links -> {len(groups)} groups (helper calls)")

@@ -14,9 +14,10 @@ How it works, for each new note:
        (the same person or thing). This is borrowed idea 2 (research_plan.md,
        section 7b): fewer comparisons, so fewer and smaller helper-model calls.
     2. Ask the helper model ONE question: "which of these older notes does the
-       new note replace?"
-    3. Mark the notes it names as OLD. When the model is unsure, it names
-       nothing, so the old note stays current.
+       new note replace, and what changed (old value -> new value)?"
+    3. Mark the notes it names as OLD, keeping what changed. A note named without
+       a clear change is ignored. When the model is unsure, it names nothing, so
+       the old note stays current.
 
 How to use it:
 
@@ -46,23 +47,37 @@ from harness.groq_client import make_messages
 OUTDATED_CHECK_SYSTEM_PROMPT = """You keep a memory of notes about people up to date.
 You get ONE new note and a numbered list of older notes.
 
-Say which older notes the new note REPLACES. An older note is replaced when it
-was true before, but the new note shows it is no longer true: a changed fact,
-number, place, plan, preference or device.
+Say which older notes the new note REPLACES. An older note is replaced ONLY when
+all three are true:
+  1. both notes are about the SAME person and the SAME detail (the same pet count,
+     the same laptop, the same job, the same home, the same plan...),
+  2. the new note gives a DIFFERENT value for that detail,
+  3. the two values cannot both be true now (the old one has stopped being true).
 
 Replaced (examples):
 - "Melanie has no pets." is replaced by "Melanie adopted a puppy named Max."
+  (detail: Melanie's pets; "no pets" -> "a puppy named Max")
 - "The user owns 3 bikes." is replaced by "The user owns 4 bikes."
+  (detail: number of bikes; "3" -> "4")
 - "Caroline uses an old Windows laptop." is replaced by "Caroline replaced her laptop with a MacBook Air."
+  (detail: Caroline's laptop; "Windows laptop" -> "MacBook Air")
 
 NOT replaced (both can be true at the same time):
+- "Jolene has a snake named Susie." and "Jolene's second snake Seraphim slept next to her."
+  (owning one more thing does not remove the first one)
+- "Deborah's photo shows her parents' wedding." and "Deborah shares a photo of a window seat."
+  (different photos, different events)
+- "Deborah loves helping people find peace through yoga." and "Deborah loves sharing yoga with others."
+  (the same idea said in other words, or one more detail)
 - "Melanie likes painting." and "Melanie painted a sunset at the beach."
 - "The user has a dog." and "The user's dog is named Max."
 
-If you are not sure, do NOT list the note.
+Most new notes replace NOTHING. If you are not sure, do NOT list the note.
+
+For every replaced note, say what changed: the old value and the new value.
 
 Reply with JSON only, no other text:
-{"replaced": [1, 3]}
+{"replaced": [{"number": 1, "old_value": "no pets", "new_value": "a puppy named Max"}]}
 If the new note replaces nothing, reply: {"replaced": []}"""
 
 
@@ -82,6 +97,9 @@ class OutdatedNoteChecker:
             with, so no helper call was needed.
         number_of_unreadable_replies (int): Replies that were not valid JSON.
         number_of_notes_marked_old (int): Notes marked OLD so far.
+        number_of_dropped_replacements (int): Replacements the model named without a
+            clear change (no old or new value, or the same value twice); they are
+            ignored, so the older note stays current.
 
     Example:
         checker = OutdatedNoteChecker(groq_client, compare_with="shared_mentions")
@@ -129,6 +147,7 @@ class OutdatedNoteChecker:
         self.number_of_skipped_notes = 0
         self.number_of_unreadable_replies = 0
         self.number_of_notes_marked_old = 0
+        self.number_of_dropped_replacements = 0
 
     # ==================================================================
     # PUBLIC FUNCTIONS
@@ -146,8 +165,9 @@ class OutdatedNoteChecker:
             show_progress_bar (bool): If True, show a tqdm progress bar. Default: True.
 
         Returns:
-            list of dict: The same notes. Replaced notes now have status "OLD" and
-                a "replaced_by" key holding the id of the newer note.
+            list of dict: The same notes. Replaced notes now have status "OLD",
+                a "replaced_by" key holding the id of the newer note, and a
+                "replaced_reason" key saying what changed ("no pets -> a puppy named Max").
 
         Raises:
             AllKeysUsedUpError: If every Groq key is used up for today (from groq_client).
@@ -161,6 +181,7 @@ class OutdatedNoteChecker:
         for note in notes:
             note["status"] = "current"
             note["replaced_by"] = None
+            note["replaced_reason"] = None
 
         # Step 2: check each note against the notes that came before it.
         progress_bar = tqdm(notes, desc="Checking notes  ", unit="note", disable=not show_progress_bar)
@@ -179,8 +200,8 @@ class OutdatedNoteChecker:
             1. _find_older_notes   - pick the older notes worth comparing with
             2. _build_prompt       - write the message for the helper model
             3. _ask_helper_model   - send it and get the reply text
-            4. _parse_reply        - read which older notes are replaced
-            5. _mark_old           - mark those notes as OLD
+            4. _parse_reply        - read which older notes are replaced, and what changed
+            5. _mark_old           - mark those notes as OLD, keeping the reason
 
         Args:
             new_note (dict): The note that just arrived.
@@ -208,13 +229,14 @@ class OutdatedNoteChecker:
         # Steps 2 to 4: ask the helper model which older notes are replaced.
         prompt_text = self._build_prompt(new_note, older_notes)
         reply_text = self._ask_helper_model(prompt_text)
-        replaced_numbers = self._parse_reply(reply_text, len(older_notes))
+        replacements = self._parse_reply(reply_text, len(older_notes))
 
-        # Step 5: mark them as OLD. The list numbers start at 1.
+        # Step 5: mark them as OLD, with what changed. The list numbers start at 1.
         marked_ids = []
-        for replaced_number in replaced_numbers:
-            old_note = older_notes[replaced_number - 1]
-            self._mark_old(old_note, new_note)
+        for replacement in replacements:
+            old_note = older_notes[replacement["number"] - 1]
+            change_text = f"{replacement['old_value']} -> {replacement['new_value']}"
+            self._mark_old(old_note, new_note, change_text)
             marked_ids.append(old_note["note_id"])
 
         return marked_ids
@@ -329,22 +351,31 @@ class OutdatedNoteChecker:
         return reply.text
 
     def _parse_reply(self, reply_text, number_of_older_notes):
-        """Read which older notes are replaced, from the helper model's reply.
+        """Read which older notes are replaced, and what changed, from the helper model's reply.
 
-        The reply should be JSON like {"replaced": [1, 3]}. Only the part from the
-        first "{" to the last "}" is read. Numbers outside the list, repeats and
-        anything that is not a number are ignored. A reply that cannot be read
-        gives [] (so the older notes stay current: "when unsure, keep").
+        The reply should be JSON like
+            {"replaced": [{"number": 1, "old_value": "no pets", "new_value": "a puppy named Max"}]}
+        Only the part from the first "{" to the last "}" is read.
+
+        A replacement is kept only if it has a valid number AND a clear change:
+        a non-empty old value and a non-empty new value that are different.
+        Anything else is ignored ("when unsure, keep the old note current"):
+            - numbers outside the list, repeats, and entries that are not numbers,
+            - a bare number with no old and new value (counted as dropped),
+            - the same old and new value (counted as dropped).
+        A reply that cannot be read gives [].
 
         Args:
             reply_text (str): The reply text (from _ask_helper_model).
             number_of_older_notes (int): How many older notes were in the list.
 
         Returns:
-            list of int: The replaced note numbers (from 1), in order. Can be [].
+            list of dict: [{"number": int (from 1), "old_value": str, "new_value": str}],
+                in order. Can be [].
 
         Example:
-            checker._parse_reply('{"replaced": [1, 9, "x", 1]}', 3)  # -> [1]
+            checker._parse_reply('{"replaced": [{"number": 1, "old_value": "3", "new_value": "4"}, 2]}', 3)
+            # -> [{"number": 1, "old_value": "3", "new_value": "4"}]   (2 has no change, dropped)
         """
         # Step 1: cut out the JSON part and read it.
         start_position = reply_text.find("{")
@@ -363,43 +394,64 @@ class OutdatedNoteChecker:
             self._print("_parse_reply", "WARNING: unreadable reply; nothing marked OLD")
             return []
 
-        # Step 2: keep only valid, new numbers.
-        raw_numbers = reply_content.get("replaced", [])
-        if not isinstance(raw_numbers, list):
-            raw_numbers = []
+        raw_entries = reply_content.get("replaced", [])
+        if not isinstance(raw_entries, list):
+            raw_entries = []
 
-        replaced_numbers = []
-        for raw_number in raw_numbers:
-            if not isinstance(raw_number, int) or isinstance(raw_number, bool):
-                continue
-            if raw_number < 1 or raw_number > number_of_older_notes:
-                continue
-            if raw_number in replaced_numbers:
-                continue
-            replaced_numbers.append(raw_number)
+        # Step 2: keep only entries with a valid number and a clear change.
+        replacements = []
+        used_numbers = []
+        for raw_entry in raw_entries:
 
-        self._print("_parse_reply", f"replaced note numbers: {replaced_numbers}")
-        return replaced_numbers
+            # A bare number (no old and new value) is not a clear change.
+            if not isinstance(raw_entry, dict):
+                self.number_of_dropped_replacements = self.number_of_dropped_replacements + 1
+                self._print("_parse_reply", f"dropped (no change given): {raw_entry}")
+                continue
 
-    def _mark_old(self, old_note, new_note):
-        """Mark one note as OLD and remember which note replaced it. Nothing is deleted.
+            number = raw_entry.get("number")
+            if not isinstance(number, int) or isinstance(number, bool):
+                continue
+            if number < 1 or number > number_of_older_notes:
+                continue
+            if number in used_numbers:
+                continue
+
+            old_value = str(raw_entry.get("old_value", "")).strip()
+            new_value = str(raw_entry.get("new_value", "")).strip()
+            if old_value == "" or new_value == "" or old_value.lower() == new_value.lower():
+                self.number_of_dropped_replacements = self.number_of_dropped_replacements + 1
+                self._print("_parse_reply", f"dropped (no clear change): {raw_entry}")
+                continue
+
+            replacements.append({"number": number, "old_value": old_value, "new_value": new_value})
+            used_numbers.append(number)
+
+        self._print("_parse_reply", f"replacements kept: {replacements}")
+        return replacements
+
+    def _mark_old(self, old_note, new_note, change_text):
+        """Mark one note as OLD and remember which note replaced it, and why. Nothing is deleted.
 
         Args:
             old_note (dict): The note that is no longer true. Changed in place.
             new_note (dict): The newer note that replaces it.
+            change_text (str): What changed, for example "no pets -> a puppy named Max".
 
         Returns:
             None.
 
         Example:
-            checker._mark_old(old_note, new_note)
+            checker._mark_old(old_note, new_note, "no pets -> a puppy named Max")
             # old_note["status"] -> "OLD"; old_note["replaced_by"] -> "turn5_note1"
+            # old_note["replaced_reason"] -> "no pets -> a puppy named Max"
         """
         old_note["status"] = "OLD"
         old_note["replaced_by"] = new_note["note_id"]
+        old_note["replaced_reason"] = change_text
         self.number_of_notes_marked_old = self.number_of_notes_marked_old + 1
 
-        self._print("_mark_old", f"{old_note['note_id']} is now OLD (replaced by {new_note['note_id']})")
+        self._print("_mark_old", f"{old_note['note_id']} is now OLD (replaced by {new_note['note_id']}: {change_text})")
 
     def _print(self, function_name, message):
         """Print one line saying which function is speaking, only when verbose is on.

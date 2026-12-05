@@ -27,7 +27,7 @@ How to use it:
     notes = note_extractor.extract_notes_from_conversation(turns, save_path)
 
 Public functions (call these from other files):
-    extract_notes_from_turn(turn, previous_turns)
+    extract_notes_from_turn(turn, previous_turns, known_mentions)
     extract_notes_from_conversation(turns, save_path, start_fresh)
     save_notes(...) and load_notes(...)
 
@@ -71,8 +71,15 @@ Rules:
 3. Skip greetings, small talk, thanks, and questions that give no new information.
    If there is nothing worth remembering, return an empty list.
 4. "mentions" lists the people, pets, places and things the note is about, 1 to 4
-   words each. Use full names as written in the chat. Include the speaker when the
-   note is about them. Use the same name for the same thing every time.
+   words each. Include the speaker when the note is about them.
+5. Use ONE name for each person or thing, for the whole chat:
+   - If it is in NAMES ALREADY USED, copy that name exactly.
+   - People known only by their family role: write "<name>'s mother", "<name>'s
+     husband", "<name>'s parents" (never "mom", "mother", "her mom", "her husband").
+   - Use the singular: "photo", not "photos".
+6. Mentions are only people, pets, places, objects, groups, activities and named
+   things. Do NOT list dates, years, numbers, feelings or vague words
+   ("1993", "last week", "joy", "peace", "others", "something").
 
 Reply with JSON only, no other text, in exactly this shape:
 {"notes": [{"type": "fact", "text": "Melanie adopted a puppy named Max.", "mentions": ["Melanie", "Max"]}]}
@@ -140,7 +147,7 @@ class NoteExtractor:
     # ==================================================================
     # PUBLIC FUNCTIONS
     # ==================================================================
-    def extract_notes_from_turn(self, turn, previous_turns):
+    def extract_notes_from_turn(self, turn, previous_turns, known_mentions=None):
         """Make the notes for ONE turn: build the prompt, ask the helper model, read the reply.
 
         Steps (each one is a private function below):
@@ -155,6 +162,9 @@ class NoteExtractor:
                 with the keys turn_number, session_number, session_date, speaker, text.
             previous_turns (list of dict): The turns just before it, oldest first.
                 Only the last context_turns_before of them are used. Can be [].
+            known_mentions (list of str or None): Names already used in earlier
+                notes, so the model reuses the same spelling ("Deborah's mother",
+                not a new "mom" node). None or [] = no list shown.
 
         Returns:
             list of dict: The finished notes for this turn (see _make_note for the
@@ -172,7 +182,7 @@ class NoteExtractor:
         self._print("extract_notes_from_turn", f"turn {turn['turn_number']} ({turn['speaker']}) started")
 
         # Step 1: write the message for the helper model.
-        prompt_text = self._build_prompt(turn, previous_turns)
+        prompt_text = self._build_prompt(turn, previous_turns, known_mentions)
 
         # Step 2: ask the helper model.
         reply_text = self._ask_helper_model(prompt_text)
@@ -239,7 +249,10 @@ class NoteExtractor:
             # The earlier turns give context for words like "he" or "it".
             previous_turns = turns[:turn_position]
 
-            turn_notes = self.extract_notes_from_turn(turn, previous_turns)
+            # The names used so far, so the same thing keeps the same name.
+            known_mentions = self._collect_known_mentions(all_notes)
+
+            turn_notes = self.extract_notes_from_turn(turn, previous_turns, known_mentions)
             for note in turn_notes:
                 all_notes.append(note)
             finished_turn_numbers.append(turn["turn_number"])
@@ -318,19 +331,56 @@ class NoteExtractor:
     # ==================================================================
     # PRIVATE FUNCTIONS (small steps used inside the class)
     # ==================================================================
-    def _build_prompt(self, turn, previous_turns):
-        """Write the user message for the helper model: a few earlier turns, then the new one.
+    def _collect_known_mentions(self, notes):
+        """List the names used in earlier notes, most used first, at most config.NOTE_KNOWN_MENTIONS_SHOWN.
+
+        Args:
+            notes (list of dict): The notes made so far.
+
+        Returns:
+            list of str: Names, each spelled as it was first used. Can be [].
+
+        Example:
+            self._collect_known_mentions(notes)  # -> ["Deborah", "Jolene", "Deborah's mother", ...]
+        """
+        # Count how often each name is used (ignoring capital letters).
+        count_by_key = {}
+        first_spelling_by_key = {}
+        for note in notes:
+            for mention in note["mentions"]:
+                mention_key = mention.lower()
+                if mention_key not in count_by_key:
+                    count_by_key[mention_key] = 0
+                    first_spelling_by_key[mention_key] = mention
+                count_by_key[mention_key] = count_by_key[mention_key] + 1
+
+        # Most used first.
+        sorted_keys = sorted(count_by_key, key=lambda mention_key: count_by_key[mention_key], reverse=True)
+        sorted_keys = sorted_keys[:config.NOTE_KNOWN_MENTIONS_SHOWN]
+
+        known_mentions = []
+        for mention_key in sorted_keys:
+            known_mentions.append(first_spelling_by_key[mention_key])
+        return known_mentions
+
+    def _build_prompt(self, turn, previous_turns, known_mentions=None):
+        """Write the user message for the helper model: names already used, a few earlier turns, then the new one.
 
         Args:
             turn (dict): The turn to make notes from (common format).
             previous_turns (list of dict): The turns before it, oldest first. Only the
                 last context_turns_before of them are used. Can be [].
+            known_mentions (list of str or None): Names already used (see
+                _collect_known_mentions). None or [] = the line says "(none yet)".
 
         Returns:
             str: The message text.
 
         Example:
             For turn 1 by Melanie, with turn 0 as context, the text looks like:
+                NAMES ALREADY USED (copy these exactly for the same person or thing):
+                Caroline
+
                 EARLIER MESSAGES (only for understanding "he", "it", ...):
                 [turn 0] Caroline: Hey Mel! How have you been?
 
@@ -343,15 +393,23 @@ class NoteExtractor:
         else:
             context_turns = []
 
-        # Step 2: write the earlier turns, one per line.
+        # Step 2: the names already used, so the same thing keeps the same name.
         lines = []
+        lines.append("NAMES ALREADY USED (copy these exactly for the same person or thing):")
+        if known_mentions is None or len(known_mentions) == 0:
+            lines.append("(none yet)")
+        else:
+            lines.append(", ".join(known_mentions))
+        lines.append("")
+
+        # Step 3: write the earlier turns, one per line.
         lines.append('EARLIER MESSAGES (only for understanding "he", "it", ...):')
         if len(context_turns) == 0:
             lines.append("(none)")
         for context_turn in context_turns:
             lines.append(f"[turn {context_turn['turn_number']}] {context_turn['speaker']}: {context_turn['text']}")
 
-        # Step 3: write the new turn, with its date.
+        # Step 4: write the new turn, with its date.
         lines.append("")
         lines.append("NEW MESSAGE (make notes from this one only):")
         lines.append(f"[turn {turn['turn_number']}, date: {turn['session_date']}] {turn['speaker']}: {turn['text']}")
@@ -441,7 +499,8 @@ class NoteExtractor:
             - its type is one of config.NOTE_TYPES (fact, preference, project, setup),
             - its text is not empty,
             - it has at least one mention.
-        Mentions are trimmed, repeats are removed (ignoring capital letters), and at
+        Mentions are trimmed, repeats are removed (ignoring capital letters),
+        mentions made only of numbers (years such as "1993") are removed, and at
         most max_mentions are kept.
 
         Args:
@@ -487,6 +546,10 @@ class NoteExtractor:
         for raw_mention in raw_mentions:
             mention = str(raw_mention).strip()
             if mention == "":
+                continue
+
+            # A year or other plain number is not a thing (it would become a node).
+            if mention.replace(" ", "").isdigit():
                 continue
             if mention.lower() in seen_lowercase_mentions:
                 continue
