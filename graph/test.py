@@ -2894,11 +2894,14 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
         settings["recall_step"] = True
     if arguments.rerank_step:
         settings["rerank_step"] = True
+        # Added only when not the default, so earlier files still match their settings.
+        if arguments.rerank_model != "helper":
+            settings["rerank_model"] = arguments.rerank_model
     print(
         f"  Samples: {len(ready_conversations)} | runs: {arguments.runs} | memory: {settings['reply_context']} "
         f"| search {settings['search']}, {settings['max_opened_turns']} opened, window {settings['window']} "
         f"| reply model {settings['answer_model']} | judge {config.JUDGE_MODEL_NAME} "
-        f"| re-rank step: {'on' if arguments.rerank_step else 'off'} | recall step: {'on' if arguments.recall_step else 'off'}"
+        f"| re-rank step: {arguments.rerank_model if arguments.rerank_step else 'off'} | recall step: {'on' if arguments.recall_step else 'off'}"
     )
 
     # The file name carries the settings that change the result.
@@ -2917,6 +2920,8 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
     # A strict run reuses the replies of the loose run with the same settings (judge only).
     if arguments.rerank_step:
         settings_text = settings_text + "_rerank"
+        if arguments.rerank_model != "helper":
+            settings_text = settings_text + f"-{arguments.rerank_model}"
     if arguments.recall_step:
         settings_text = settings_text + "_recall"
 
@@ -3244,6 +3249,13 @@ def parse_arguments():
         help=f"Only with --source locomo_plus --part answer: after the search, the helper model picks "
              f"the opened turns that connect to the new message (at most {config.RERANK_STEP_TOP_TURNS}); "
              f"they are shown first, and the recall step sees only them (one more helper call per sample).",
+    )
+    parser.add_argument(
+        "--rerank-model",
+        choices=["helper", "main"],
+        default="helper",
+        help="Only with --rerank-step: which model picks the connected turns. helper = gpt-oss-20b; "
+             "main = Qwen 27B (uses the main model's daily budget). (Default: helper)",
     )
     parser.add_argument(
         "--show-key-messages",

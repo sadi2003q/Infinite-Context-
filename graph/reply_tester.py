@@ -747,7 +747,12 @@ class ReplyTester:
             speaker=speaker,
             message=question["question"],
         )
-        rerank_reply = self.groq_client.ask_helper_model(make_messages(system_text, user_text))
+        # Which model picks: the helper (gpt-oss-20b, default) or the main model (Qwen 27B).
+        rerank_messages = make_messages(system_text, user_text)
+        if self.settings.get("rerank_model", "helper") == "main":
+            rerank_reply = self.groq_client.ask_main_model(rerank_messages)
+        else:
+            rerank_reply = self.groq_client.ask_helper_model(rerank_messages)
 
         # Read the numbers from the JSON (or, if that fails, every number in the reply).
         chosen_positions = self._read_numbers(rerank_reply.text)
