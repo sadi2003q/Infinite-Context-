@@ -65,8 +65,10 @@ def get_text_embedder(verbose=False):
     """
     global SHARED_TEXT_EMBEDDER
 
+    # config.EMBEDDING_MODEL_NAME is read now (not when this file was loaded), so a
+    # terminal option (--embedding-model) that changes it is used.
     if SHARED_TEXT_EMBEDDER is None:
-        SHARED_TEXT_EMBEDDER = TextEmbedder(verbose=verbose)
+        SHARED_TEXT_EMBEDDER = TextEmbedder(model_name=config.EMBEDDING_MODEL_NAME, verbose=verbose)
     return SHARED_TEXT_EMBEDDER
 
 

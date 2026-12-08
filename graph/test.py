@@ -1868,8 +1868,15 @@ def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_n
         by_gap_table = print_ladder_group_table(rows_per_rung, rung_names, "time_gap_group", "Read hit by time gap")
 
     # Step 5: save the tables and every row (for checks by hand).
+    # The file name carries the settings that change the result, so runs do not overwrite each other.
+    # Example: ladder_locomo_plus_dev_lift_note_order_window0_opened25_all-MiniLM-L6-v2.json
+    if arguments.skip_meaning:
+        embedding_short_name = "no-meaning"
+    else:
+        embedding_short_name = config.EMBEDDING_MODEL_NAME.split("/")[-1]
     results_path = config.GRAPH_RESULTS_FOLDER / (
-        f"ladder_{results_file_name}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}.json"
+        f"ladder_{results_file_name}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}"
+        f"_opened{arguments.max_opened_turns}_{embedding_short_name}.json"
     )
     save_json_file(results_path, {
         "settings": {
@@ -3037,6 +3044,14 @@ def parse_arguments():
              f"usual score, so always-busy nodes stop winning. (Default: {config.SEARCH_NOTE_SCORING})",
     )
     parser.add_argument(
+        "--embedding-model",
+        type=str,
+        default=config.EMBEDDING_MODEL_NAME,
+        help=f"The embedding model for every meaning-based search (any sentence-transformers model "
+             f"name, for example BAAI/bge-base-en-v1.5). Downloaded once on first use. "
+             f"(Default: {config.EMBEDDING_MODEL_NAME})",
+    )
+    parser.add_argument(
         "--skip-meaning",
         action="store_true",
         help="Only with --part ladder: leave out the meaning-based rungs 8 to 14 (for a machine "
@@ -3110,6 +3125,10 @@ def main():
         python -m graph.test --source sample
     """
     arguments = parse_arguments()
+
+    # The embedding model chosen in the terminal is used by every meaning-based search.
+    config.EMBEDDING_MODEL_NAME = arguments.embedding_model
+
     groq_client = GroqClient()
 
     try:
