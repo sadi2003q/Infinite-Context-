@@ -409,6 +409,12 @@ SEARCH_WINDOW_SIZES_TO_COMPARE = [0, 1, 2, 5]
 # How many of the best nodes are written in each trace file.
 SEARCH_TRACE_TOP_NODES = 10
 
+# Stage 4 try-out, answering from the graph (graph/graph_answerer.py, python -m
+# graph.test --part ask). Which model answers:
+#   "main"   - Qwen 27B (MAIN_MODEL_NAME), the plan's answering model
+#   "helper" - gpt-oss-20b (HELPER_MODEL_NAME), to save the main model's budget
+MEMORY_ANSWER_MODEL = "main"
+
 
 # ------------------------------------------------------------------
 # Stage 2 test: needle in a haystack (experiments/phase1_stage2_needle_test.py)

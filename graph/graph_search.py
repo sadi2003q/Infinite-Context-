@@ -174,6 +174,9 @@ class GraphSearch:
                 used_fallback    - True if no node matched the question
                 top_nodes        - [(node key, score), ...] the best nodes,
                                    config.SEARCH_TRACE_TOP_NODES of them
+                path_node_scores - {node key: score} for every node on the
+                                   search path (starting nodes, best nodes and
+                                   the nodes of the picked notes)
                 picked_notes     - the kept notes, best first; each is a copy of
                                    the note with an added "score" and "rank"
                 picked_tokens    - about how many tokens the kept notes take
@@ -207,11 +210,16 @@ class GraphSearch:
         for node_key in sorted_node_keys[:config.SEARCH_TRACE_TOP_NODES]:
             top_nodes.append((node_key, node_scores[node_key]))
 
+        # The scores of every node on the search path (starting nodes, best
+        # nodes and the nodes of the picked notes), for the answer-path picture.
+        path_node_scores = self._collect_path_node_scores(node_scores, start_nodes, top_nodes, picked_notes)
+
         search_result = {
             "question": question_text,
             "start_nodes": start_nodes,
             "used_fallback": used_fallback,
             "top_nodes": top_nodes,
+            "path_node_scores": path_node_scores,
             "picked_notes": picked_notes,
             "picked_tokens": picked_tokens,
         }
@@ -532,6 +540,51 @@ class GraphSearch:
 
         self._print("_pick_notes_within_budget", f"kept {len(picked_notes)} of {len(scored_notes)} notes ({picked_tokens} tokens)")
         return picked_notes, picked_tokens
+
+    def _collect_path_node_scores(self, node_scores, start_nodes, top_nodes, picked_notes):
+        """Collect the scores of every node on the search path (used by the answer-path picture).
+
+        The path nodes are: the starting nodes, the best nodes after PageRank,
+        and every node that a picked note mentions.
+
+        Args:
+            node_scores (dict): {node key: score} from _run_pagerank.
+            start_nodes (dict): {node key: starting weight}.
+            top_nodes (list of tuple): [(node key, score), ...] the best nodes.
+            picked_notes (list of dict): The kept notes.
+
+        Returns:
+            dict: {node key: score}, rounded to 6 digits.
+
+        Example:
+            self._collect_path_node_scores(node_scores, {"dog": 1.0}, [("max", 0.3)], picked_notes)
+            # -> {"dog": 0.21, "max": 0.3, "melanie": 0.18}
+        """
+        path_node_keys = []
+
+        # The starting nodes.
+        for node_key in start_nodes:
+            if node_key not in path_node_keys:
+                path_node_keys.append(node_key)
+
+        # The best nodes.
+        for node_key, node_score in top_nodes:
+            if node_key not in path_node_keys:
+                path_node_keys.append(node_key)
+
+        # The nodes of the picked notes.
+        for picked_note in picked_notes:
+            for mention in picked_note["mentions"]:
+                node_key = " ".join(str(mention).split()).lower()
+                if node_key in self.graph["nodes"] and node_key not in path_node_keys:
+                    path_node_keys.append(node_key)
+
+        path_node_scores = {}
+        for node_key in path_node_keys:
+            path_node_scores[node_key] = round(node_scores.get(node_key, 0.0), 6)
+
+        self._print("_collect_path_node_scores", f"{len(path_node_scores)} nodes on the search path")
+        return path_node_scores
 
     def _estimate_tokens(self, text):
         """Estimate how many tokens a text takes: about 4 characters per token, plus 1.
