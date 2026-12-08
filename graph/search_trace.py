@@ -148,7 +148,11 @@ class SearchTrace:
         lines.append("")
 
         # Step 2: best nodes after PageRank.
-        lines.append("Step 2. Best nodes after Personalized PageRank:")
+        note_scoring = search_result.get("note_scoring", "sum")
+        if note_scoring == "lift":
+            lines.append("Step 2. Best nodes after Personalized PageRank (lift = score / usual score):")
+        else:
+            lines.append("Step 2. Best nodes after Personalized PageRank:")
         for node_key, node_score in search_result["top_nodes"]:
             start_mark = ""
             if node_key in search_result["start_nodes"]:
@@ -156,7 +160,10 @@ class SearchTrace:
             lines.append(f"  {node_score:.4f}  {node_key}{start_mark}")
         lines.append("")
 
-        # Step 3: picked notes.
+        # Step 3: picked notes (and which nodes were left out of their scores).
+        lines.append(f"Note scoring: {note_scoring}")
+        if len(search_result.get("skipped_node_keys", [])) > 0:
+            lines.append(f"  Not counted in note scores: {', '.join(search_result['skipped_node_keys'])}")
         lines.append(f"Step 3. Picked notes ({len(search_result['picked_notes'])}, about {search_result['picked_tokens']} tokens):")
         for picked_note in search_result["picked_notes"]:
             old_mark = ""

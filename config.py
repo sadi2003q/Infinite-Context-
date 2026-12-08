@@ -392,6 +392,14 @@ SEARCH_STOP_WORDS = [
     "hav", "dur", "doing", "going",
 ]
 
+# How notes are scored after PageRank (graph/graph_search.py):
+#   "sum"           - add the PageRank scores of the note's nodes (first version;
+#                     on LoCoMo the speakers' nodes won every question)
+#   "skip_speakers" - the same, but the speakers' nodes add nothing
+#   "lift"          - add each node's score divided by its usual score (plain
+#                     PageRank, no question), so always-busy nodes stop winning
+SEARCH_NOTE_SCORING = "skip_speakers"
+
 # How the raw turns are chosen after the notes are picked (graph/turn_scorer.py):
 #   "note_order"   - open the turns of the best notes, best note first
 #   "turn_scoring" - borrowed idea 1: score each turn by the share of its notes

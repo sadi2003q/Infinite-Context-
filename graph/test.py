@@ -102,6 +102,7 @@ from graph.relation_labeler import RelationLabeler
 from graph.answer_path_picture import AnswerPathPicture
 from graph.graph_answerer import GraphAnswerer
 from graph.graph_search import GraphSearch
+from graph.graph_search import NOTE_SCORING_CHOICES
 from graph.search_trace import SearchTrace
 from graph.turn_scorer import TURN_CHOICE_MODES
 from graph.turn_scorer import TurnScorer
@@ -1020,11 +1021,12 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
     print_title("Part 6: graph search (Personalized PageRank)")
 
     speaker_names = find_speaker_names(turns)
-    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights)
+    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights, note_scoring=arguments.note_scoring)
     print(
         f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
         f"| link weights: {'off' if arguments.no_link_weights else 'on'} "
-        f"| note budget: {config.SEARCH_NOTES_TOKEN_BUDGET} tokens | most turns opened: {arguments.max_opened_turns}"
+        f"| note budget: {config.SEARCH_NOTES_TOKEN_BUDGET} tokens | most turns opened: {arguments.max_opened_turns} "
+        f"| note scoring: {arguments.note_scoring}"
     )
 
     # One typed question: print its trace and stop.
@@ -1060,7 +1062,10 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
 
     # Trace files for the chosen setting only.
     weights_text = "unweighted" if arguments.no_link_weights else "weighted"
-    run_name = f"phase3_stage4_{results_file_name}_{weights_text}_{arguments.turn_choice}_window{arguments.window}"
+    run_name = (
+        f"phase3_stage4_{results_file_name}_{weights_text}_{arguments.note_scoring}_"
+        f"{arguments.turn_choice}_window{arguments.window}"
+    )
     search_trace = SearchTrace(run_name, verbose=arguments.verbose)
 
     # Step 3: search every question once; try every setting on the same picked notes.
@@ -1125,10 +1130,11 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
     print_search_by_type(rows_per_setting[(arguments.turn_choice, arguments.window)], arguments)
 
     # Step 6: save everything.
-    results_path = config.GRAPH_RESULTS_FOLDER / f"search_{results_file_name}_{weights_text}.json"
+    results_path = config.GRAPH_RESULTS_FOLDER / f"search_{results_file_name}_{weights_text}_{arguments.note_scoring}.json"
     save_json_file(results_path, {
         "settings": {
             "link_weights": not arguments.no_link_weights,
+            "note_scoring": arguments.note_scoring,
             "damping": config.SEARCH_PAGERANK_DAMPING,
             "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
             "minimum_match_share": config.SEARCH_MINIMUM_MATCH_SHARE,
@@ -1353,7 +1359,8 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
     print_title("Part 7: ask the graph memory")
     print(
         f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
-        f"| turns: {arguments.turn_choice}, window {arguments.window} | answer model: {arguments.answer_model}"
+        f"| turns: {arguments.turn_choice}, window {arguments.window} | note scoring: {arguments.note_scoring} "
+        f"| answer model: {arguments.answer_model}"
     )
 
     # Step 1: which question.
@@ -1362,7 +1369,7 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
         print(f"  Benchmark question {arguments.question_index} of {len(questions)} ({question['question_type']})")
 
     # Step 2: search the graph and choose the turns (no model calls).
-    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights)
+    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights, note_scoring=arguments.note_scoring)
     turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
     search_result = graph_search.search(question["question"], find_speaker_names(turns))
     turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
@@ -1991,7 +1998,7 @@ def parse_arguments():
         argparse.Namespace: source, part, conversation_index, turns, compare_with,
             link_weight_counts, half_life_days, old_note_factor, questions, fresh,
             show_pairs, verbose, and the search settings turn_choice, window,
-            max_opened_turns, no_link_weights, question, question_index, answer_model.
+            max_opened_turns, no_link_weights, note_scoring, question, question_index, answer_model.
 
     Example:
         python -m graph.test --source locomo --turns 40
@@ -2126,6 +2133,14 @@ def parse_arguments():
         default=config.SEARCH_MAX_OPENED_TURNS,
         help=f"The most raw turns opened per question, before the window. "
              f"(Default: {config.SEARCH_MAX_OPENED_TURNS})",
+    )
+    parser.add_argument(
+        "--note-scoring",
+        choices=NOTE_SCORING_CHOICES,
+        default=config.SEARCH_NOTE_SCORING,
+        help=f"How notes are scored after PageRank: sum = add the node scores (first version); "
+             f"skip_speakers = the speakers' nodes add nothing; lift = each node's score divided by its "
+             f"usual score, so always-busy nodes stop winning. (Default: {config.SEARCH_NOTE_SCORING})",
     )
     parser.add_argument(
         "--no-link-weights",

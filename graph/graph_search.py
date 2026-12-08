@@ -27,6 +27,19 @@ How one search works, step by step:
        (about config.SEARCH_NOTES_TOKEN_BUDGET tokens) is full.
          Example: "Melanie adopted a puppy named Max." mentions melanie and max,
          both high, so it comes first.
+       Three ways to score (note_scoring, config.SEARCH_NOTE_SCORING):
+         "sum"           - add the PageRank scores of all the note's nodes
+                           (the first version; on LoCoMo the two speakers are
+                           linked to almost everything, so every note naming
+                           both of them won, whatever the question was)
+         "skip_speakers" - the same, but the speakers' nodes add nothing; they
+                           still carry the walk, but a note must win with its
+                           topic ("Joanna enjoys writing" scores from "writing")
+         "lift"          - each node's PageRank score is divided by its usual
+                           score (plain PageRank with no question). A busy node
+                           like a speaker is high every time, so its lift is
+                           about 1; a node that is high only for THIS question
+                           gets a big lift. Notes add up the lifts.
 
 What happens next (choosing which raw turns to open, borrowed idea 1, and the
 surrounding-turns window) is done by turn_scorer.py.
@@ -58,6 +71,10 @@ from tqdm import tqdm
 import config
 
 
+# The three ways of scoring notes (see the top of this file).
+NOTE_SCORING_CHOICES = ["sum", "skip_speakers", "lift"]
+
+
 class GraphSearch:
     """Finds the notes that best answer a question, by Personalized PageRank over the graph.
 
@@ -76,6 +93,8 @@ class GraphSearch:
         notes_token_budget (int): About how many tokens of notes are kept.
         minimum_match_share (float): Share of a node's words that must be in the
             question for the node to become a starting node (1.0 = all words).
+        note_scoring (str): "sum", "skip_speakers" or "lift".
+        usual_node_scores (dict or None): Plain PageRank of every node (for "lift").
         networkx_graph (networkx.Graph): The same graph, in networkx form.
         node_word_lists (dict): For each node key, its cleaned words.
         notes_by_id (dict): Every note of the graph, by note id.
@@ -93,6 +112,7 @@ class GraphSearch:
         use_link_weights=config.SEARCH_USE_LINK_WEIGHTS,
         notes_token_budget=config.SEARCH_NOTES_TOKEN_BUDGET,
         minimum_match_share=config.SEARCH_MINIMUM_MATCH_SHARE,
+        note_scoring=config.SEARCH_NOTE_SCORING,
     ):
         """Get the search ready: build the networkx graph and clean every node name once.
 
@@ -110,13 +130,15 @@ class GraphSearch:
             minimum_match_share (float): From more than 0 up to 1. Default:
                 config.SEARCH_MINIMUM_MATCH_SHARE (1.0 = every word of the node
                 name must be in the question).
+            note_scoring (str): "sum", "skip_speakers" or "lift" (see the top of
+                this file). Default: config.SEARCH_NOTE_SCORING.
 
         Returns:
             None.
 
         Raises:
             ValueError: If damping, notes_token_budget or minimum_match_share is
-                outside its allowed range.
+                outside its allowed range, or note_scoring is unknown.
 
         Example:
             graph_search = GraphSearch(graph, verbose=True, use_link_weights=False)
@@ -127,6 +149,8 @@ class GraphSearch:
             raise ValueError(f"notes_token_budget must be more than 0, not {notes_token_budget}")
         if minimum_match_share <= 0 or minimum_match_share > 1:
             raise ValueError(f"minimum_match_share must be more than 0 and at most 1, not {minimum_match_share}")
+        if note_scoring not in NOTE_SCORING_CHOICES:
+            raise ValueError(f"note_scoring must be one of {NOTE_SCORING_CHOICES}, not '{note_scoring}'")
 
         self.graph = graph
         self.verbose = verbose
@@ -134,6 +158,7 @@ class GraphSearch:
         self.use_link_weights = use_link_weights
         self.notes_token_budget = notes_token_budget
         self.minimum_match_share = minimum_match_share
+        self.note_scoring = note_scoring
 
         # Every note, by its id, so a node's note ids lead straight to the notes.
         self.notes_by_id = {}
@@ -148,6 +173,10 @@ class GraphSearch:
         # The networkx form of the graph, made once.
         self.networkx_graph = self._build_networkx_graph()
 
+        # The usual score of every node (plain PageRank, no question). Needed
+        # only for note_scoring "lift"; made once, the first time it is used.
+        self.usual_node_scores = None
+
     # ==================================================================
     # PUBLIC FUNCTIONS
     # ==================================================================
@@ -158,6 +187,8 @@ class GraphSearch:
             1. _find_start_nodes      - question words -> starting nodes
                _fallback_start_nodes  - only when nothing matched
             2. _run_pagerank          - a score for every node
+               _compute_lift          - only with note_scoring "lift"
+               _find_speaker_node_keys - only with note_scoring "skip_speakers"
             3. _score_notes           - a score for every note
             4. _pick_notes_within_budget - the best notes, until the budget is full
 
@@ -170,10 +201,14 @@ class GraphSearch:
         Returns:
             dict: With the keys
                 question         - the question text
+                note_scoring     - "sum", "skip_speakers" or "lift"
+                skipped_node_keys - nodes that added nothing to note scores
+                                   (the speakers, with "skip_speakers")
                 start_nodes      - {node key: starting weight}
                 used_fallback    - True if no node matched the question
                 top_nodes        - [(node key, score), ...] the best nodes,
                                    config.SEARCH_TRACE_TOP_NODES of them
+                                   (lift values with "lift", else PageRank)
                 path_node_scores - {node key: score} for every node on the
                                    search path (starting nodes, best nodes and
                                    the nodes of the picked notes)
@@ -198,8 +233,17 @@ class GraphSearch:
         # Step 2: a score for every node.
         node_scores = self._run_pagerank(start_nodes)
 
+        # With "lift", each score is compared with the node's usual score.
+        if self.note_scoring == "lift":
+            node_scores = self._compute_lift(node_scores)
+
+        # With "skip_speakers", the speakers' nodes add nothing to a note's score.
+        skipped_node_keys = []
+        if self.note_scoring == "skip_speakers":
+            skipped_node_keys = self._find_speaker_node_keys(speaker_names)
+
         # Step 3: a score for every note.
-        scored_notes = self._score_notes(node_scores)
+        scored_notes = self._score_notes(node_scores, skipped_node_keys)
 
         # Step 4: keep the best notes until the budget is full.
         picked_notes, picked_tokens = self._pick_notes_within_budget(scored_notes)
@@ -216,6 +260,8 @@ class GraphSearch:
 
         search_result = {
             "question": question_text,
+            "note_scoring": self.note_scoring,
+            "skipped_node_keys": skipped_node_keys,
             "start_nodes": start_nodes,
             "used_fallback": used_fallback,
             "top_nodes": top_nodes,
@@ -467,11 +513,13 @@ class GraphSearch:
         self._print("_run_pagerank", f"best nodes: {', '.join(best_texts)}")
         return node_scores
 
-    def _score_notes(self, node_scores):
+    def _score_notes(self, node_scores, skipped_node_keys=None):
         """Give every note the sum of the scores of the nodes it mentions, best first.
 
         Args:
-            node_scores (dict): {node key: score} from _run_pagerank.
+            node_scores (dict): {node key: score} from _run_pagerank (or _compute_lift).
+            skipped_node_keys (list of str or None): Nodes that add nothing to a
+                note's score (the speakers, with "skip_speakers"). None = none.
 
         Returns:
             list of dict: Every note with a score above 0, best first. Each is a
@@ -481,6 +529,9 @@ class GraphSearch:
             scored_notes = self._score_notes(node_scores)
             # scored_notes[0]["score"] -> 0.21
         """
+        if skipped_node_keys is None:
+            skipped_node_keys = []
+
         scored_notes = []
         for note in self.graph["notes"]:
 
@@ -490,6 +541,8 @@ class GraphSearch:
             for mention in note["mentions"]:
                 node_key = " ".join(str(mention).split()).lower()
                 if node_key in counted_node_keys:
+                    continue
+                if node_key in skipped_node_keys:
                     continue
                 counted_node_keys.append(node_key)
                 note_score = note_score + node_scores.get(node_key, 0.0)
@@ -506,6 +559,86 @@ class GraphSearch:
 
         self._print("_score_notes", f"{len(scored_notes)} notes have a score above 0")
         return scored_notes
+
+    def _find_speaker_node_keys(self, speaker_names):
+        """Find the node keys of the speakers (for note_scoring "skip_speakers").
+
+        Args:
+            speaker_names (list of str or None): The people in the conversation.
+
+        Returns:
+            list of str: The speakers' node keys that exist in the graph.
+
+        Example:
+            self._find_speaker_node_keys(["Joanna", "Nate"])  # -> ["joanna", "nate"]
+        """
+        speaker_node_keys = []
+        if speaker_names is None:
+            return speaker_node_keys
+
+        for speaker_name in speaker_names:
+            node_key = " ".join(str(speaker_name).split()).lower()
+            if node_key in self.graph["nodes"] and node_key not in speaker_node_keys:
+                speaker_node_keys.append(node_key)
+
+        self._print("_find_speaker_node_keys", f"speakers left out of note scores: {speaker_node_keys}")
+        return speaker_node_keys
+
+    def _compute_usual_node_scores(self):
+        """Plain PageRank with no question: how often the walker visits each node anyway.
+
+        Busy nodes (the speakers) get a high usual score. Made once and reused.
+
+        Args:
+            None. Uses self.networkx_graph, self.damping.
+
+        Returns:
+            dict: {node key: usual score}. The scores add up to 1.
+
+        Example:
+            usual_node_scores = self._compute_usual_node_scores()
+            # usual_node_scores["joanna"] -> 0.19 (high: linked to almost everything)
+        """
+        usual_node_scores = networkx.pagerank(self.networkx_graph, alpha=self.damping, weight="weight")
+        self._print("_compute_usual_node_scores", f"usual scores made for {len(usual_node_scores)} nodes")
+        return usual_node_scores
+
+    def _compute_lift(self, node_scores):
+        """Turn PageRank scores into lift: this question's score / the node's usual score.
+
+        A lift of 1 means "as busy as always"; 5 means "five times more than usual,
+        so it matters for this question".
+            Example: joanna 0.23 now, 0.20 usually  -> lift 1.15 (always busy)
+                     hobbies 0.075 now, 0.002 usually -> lift 37.5 (this question)
+
+        Args:
+            node_scores (dict): {node key: score} from _run_pagerank.
+
+        Returns:
+            dict: {node key: lift}. A node with a usual score of 0 gets lift 0.
+
+        Example:
+            lift_scores = self._compute_lift(node_scores)
+        """
+        # The usual scores are made only once.
+        if self.usual_node_scores is None:
+            self.usual_node_scores = self._compute_usual_node_scores()
+
+        lift_scores = {}
+        for node_key in node_scores:
+            usual_score = self.usual_node_scores.get(node_key, 0.0)
+            if usual_score <= 0:
+                lift_scores[node_key] = 0.0
+            else:
+                lift_scores[node_key] = node_scores[node_key] / usual_score
+
+        # Show the five highest lifts when verbose.
+        sorted_node_keys = sorted(lift_scores, key=lambda node_key: lift_scores[node_key], reverse=True)
+        best_texts = []
+        for node_key in sorted_node_keys[:5]:
+            best_texts.append(f"{node_key} ({lift_scores[node_key]:.2f})")
+        self._print("_compute_lift", f"highest lifts: {', '.join(best_texts)}")
+        return lift_scores
 
     def _pick_notes_within_budget(self, scored_notes):
         """Keep the best notes, one by one, until the note budget is full.
