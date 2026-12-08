@@ -5,6 +5,7 @@ Run from the project folder:
 
     python -m data.download_benchmarks
     python -m data.download_benchmarks --benchmarks locomo
+    python -m data.download_benchmarks --benchmarks locomo_plus
     python -m data.download_benchmarks --force        (download again, even if the file exists)
 
 Files already downloaded are skipped, so running this twice is safe.
@@ -30,6 +31,11 @@ DOWNLOADS = {
         "url": config.LOCOMO_DOWNLOAD_URL,
         "save_path": config.LOCOMO_RAW_FILE,
     },
+    # Not downloaded by default; ask for it with --benchmarks locomo_plus.
+    "locomo_plus": {
+        "url": config.LOCOMO_PLUS_DOWNLOAD_URL,
+        "save_path": config.LOCOMO_PLUS_RAW_FILE,
+    },
 }
 
 
@@ -42,7 +48,8 @@ def parse_arguments():
     Returns:
         argparse.Namespace: The chosen settings.
             - benchmarks (list of str): which benchmarks to download. Allowed:
-              "longmemeval_s", "locomo". Default: both.
+              "longmemeval_s", "locomo", "locomo_plus". Default: config.BENCHMARK_NAMES
+              (LongMemEval-S and LoCoMo; LoCoMo-Plus only when asked for).
             - force (bool): download again even if the file exists. Default: False.
     """
     parser = argparse.ArgumentParser(description="Download the raw benchmark files into data/.")
@@ -51,7 +58,7 @@ def parse_arguments():
         nargs="+",
         choices=list(DOWNLOADS.keys()),
         default=config.BENCHMARK_NAMES,
-        help="Which benchmarks to download (default: all).",
+        help="Which benchmarks to download (default: longmemeval_s locomo; add locomo_plus to get LoCoMo-Plus).",
     )
     parser.add_argument(
         "--force",

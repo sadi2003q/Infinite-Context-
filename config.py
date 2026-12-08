@@ -503,6 +503,37 @@ NUMBER_OF_SAMPLES_TO_CHECK = 3
 
 
 # ------------------------------------------------------------------
+# LoCoMo-Plus (Phase 3, Stage 5b; data/load_locomo_plus.py)
+# ------------------------------------------------------------------
+# LoCoMo-Plus (Li et al., ACL 2026) tests whether a model connects a new message to an
+# old one that shares few or no words with it. Each of its 401 samples has:
+#   - a "cue": 1 or 2 short chat lines said in the past
+#     ("A: After learning to say 'no', I've felt a lot less stressed."),
+#   - a "trigger": one new line said later, with no shared words
+#     ("A: I volunteered for that project, and now I'm totally overwhelmed."),
+#   - a time gap between them ("two weeks later").
+# A good reply to the trigger should show that the cue was remembered.
+# The repository has no license file, so we only download it for research use and
+# write our own judge prompt (the same rule as theirs).
+LOCOMO_PLUS_DOWNLOAD_URL = "https://raw.githubusercontent.com/xjtuleeyf/Locomo-Plus/main/data/locomo_plus.json"
+LOCOMO_PLUS_RAW_FILE = DATA_FOLDER / "raw_locomo_plus.json"
+
+# The LoCoMo conversation every cue and trigger is placed into. conv-42 is used because
+# its notes and graph are already made (LoCoMo development conversation 1, 629 turns),
+# so each sample only costs the notes of its 1 or 2 cue turns.
+LOCOMO_PLUS_BASE_CONVERSATION_ID = "conv-42"
+
+# Timing rule copied from LoCoMo-Plus (data/build_conv.py):
+#   the trigger is said this many days after the last session of the conversation,
+#   the cue is said "time gap" days before the trigger.
+LOCOMO_PLUS_DAYS_AFTER_LAST_SESSION = 7
+
+# Share of each relation type (causal, state, goal, value) that goes to the development
+# split. 0.5 of 401 samples = 200 development, 201 test.
+LOCOMO_PLUS_DEV_SHARE = 0.5
+
+
+# ------------------------------------------------------------------
 # Experiment defaults
 # ------------------------------------------------------------------
 # Which benchmark part to use: "dev" (development) or "test".

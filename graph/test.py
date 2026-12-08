@@ -47,6 +47,15 @@ Three sources of data:
                           pipeline, like --source locomo (saved and reused the same way).
     --source longmemeval  the LongMemEval knowledge-update development questions
                           (the Stage 2 result only; --part is not used).
+    --source locomo_plus  LoCoMo-Plus (Stage 5b): each sample is conv-42 with a short
+                          old "cue" placed inside it, and a new "trigger" message
+                          that shares few or no words with the cue. Only two parts:
+                          --part notes   notes for the cue turns only (about 2
+                                         helper calls per sample; the saved conv-42
+                                         notes are reused and moved to the new
+                                         turn numbers); saved and resumable.
+                          --part ladder  does each search read the cue turns?
+                                         (no model calls). --split dev or test.
 
 Which parts to run (--part):
     all       Part 1, then Part 2, then Part 3, then Part 4, then Part 5 (default)
@@ -91,6 +100,14 @@ Run it from the project folder, for example:
         --turn-choice note_order \
         --window 1
 
+    python -m graph.test \
+        --source locomo_plus \
+        --part notes
+
+    python -m graph.test \
+        --source locomo_plus \
+        --part ladder
+
 Everything is saved in results/graph/.
 """
 
@@ -117,6 +134,7 @@ from graph.flat_search import FlatSearch
 from graph.hybrid_search import SEARCH_KINDS
 from graph.hybrid_search import HybridSearch
 from graph.hybrid_search import build_search
+from graph.locomo_plus_memory import LocomoPlusMemory
 from graph.graph_answerer import GraphAnswerer
 from graph.graph_search import GraphSearch
 from graph.graph_search import NOTE_SCORING_CHOICES
@@ -2332,6 +2350,394 @@ def print_longmemeval_result(saved_results, questions, compare_with, results_pat
 
 
 # ------------------------------------------------------------------
+# Source 5: LoCoMo-Plus (Stage 5b) - old cue, new trigger with no shared words
+# ------------------------------------------------------------------
+def find_base_checked_notes_path(base_conversation_id, arguments):
+    """Find the saved checked notes of the LoCoMo-Plus base conversation (conv-42).
+
+    The file name follows run_locomo: the conversation's index in the LoCoMo
+    development split and its number of turns.
+
+    Args:
+        base_conversation_id (str): For example "conv-42".
+        arguments (argparse.Namespace): The terminal settings (compare_with, outdated_model).
+
+    Returns:
+        tuple: (path of the checked notes, the base conversation's index in the
+            LoCoMo development split).
+
+    Raises:
+        ValueError: If the base conversation is not in the LoCoMo development split.
+
+    Example:
+        find_base_checked_notes_path("conv-42", arguments)
+        # -> (results/graph/checked_notes_locomo_conversation1_629turns_shared_mentions_helper.json, 1)
+    """
+    dev_conversations = load_split("locomo", "dev")
+
+    for conversation_index, conversation in enumerate(dev_conversations):
+        if conversation["conversation_id"] != base_conversation_id:
+            continue
+
+        number_of_turns = len(conversation["turns"])
+        results_file_name = f"locomo_conversation{conversation_index}_{number_of_turns}turns"
+        checked_path = config.GRAPH_RESULTS_FOLDER / (
+            f"checked_notes_{results_file_name}_{arguments.compare_with}_{arguments.outdated_model}.json"
+        )
+        return checked_path, conversation_index
+
+    raise ValueError(f"{base_conversation_id} is not in the LoCoMo development split.")
+
+
+def time_gap_group(time_gap_days):
+    """Put a time gap into one of three groups, for the ladder table.
+
+    Args:
+        time_gap_days (int): Days between the cue and the trigger (from the loader).
+
+    Returns:
+        str: "0-30 days", "31-90 days" or "91+ days". Gaps with no number
+            ("several months") count as 0 days in LoCoMo-Plus, so they are in the first group.
+
+    Example:
+        time_gap_group(60)  # -> "31-90 days"
+    """
+    if time_gap_days <= 30:
+        return "0-30 days"
+    if time_gap_days <= 90:
+        return "31-90 days"
+    return "91+ days"
+
+
+def choose_recent_turns(turns, number_of_turns):
+    """The "no search" reference: read only the last turns before the trigger.
+
+    This is what a plain chat model with a short memory sees. If the cue is among
+    these turns, any method finds it for free.
+
+    Args:
+        turns (list of dict): The sample's turns (the trigger is not one of them).
+        number_of_turns (int): How many of the last turns are read.
+
+    Returns:
+        dict: The same keys as TurnScorer.choose_turns uses here: opened_turns
+            (empty), read_turns and read_tokens.
+
+    Example:
+        choose_recent_turns(turns, 55)["read_turns"]  # -> [576, 577, ..., 630]
+    """
+    recent_turns = turns[-number_of_turns:]
+
+    read_turns = []
+    read_tokens = 0
+    for turn in recent_turns:
+        read_turns.append(turn["turn_number"])
+        # Same estimate as TurnScorer: about 4 characters per token.
+        read_tokens = read_tokens + len(str(turn["text"])) // 4 + 1
+
+    return {"opened_turns": [], "read_turns": read_turns, "read_tokens": read_tokens}
+
+
+def make_locomo_plus_row(question, search_result, turn_choice, cue_has_notes):
+    """One ladder row for one sample and one search.
+
+    Args:
+        question (dict): The sample's question (the trigger).
+        search_result (dict): From the search (needs picked_notes).
+        turn_choice (dict): From TurnScorer.choose_turns or choose_recent_turns.
+        cue_has_notes (bool): True if the cue made at least one note.
+
+    Returns:
+        dict: The row (the same keys as the LoCoMo ladder, plus relation type,
+            time-gap group and cue_has_notes).
+    """
+    evidence_check = check_evidence(question, search_result, turn_choice)
+    row = {
+        "question_id": question["question_id"],
+        "question_type": question["question_type"],
+        "time_gap_group": time_gap_group(question["time_gap_days"]),
+        "cue_has_notes": cue_has_notes,
+        "note_turns_hit": evidence_check["note_turns_hit"],
+        "any_hit": evidence_check["any_hit"],
+        "hit_share": evidence_check["hit_share"],
+        "opened_turns": len(turn_choice["opened_turns"]),
+        "read_turns": len(turn_choice["read_turns"]),
+        "read_tokens": turn_choice["read_tokens"],
+    }
+    return row
+
+
+def print_locomo_plus_group_table(rows_per_rung, rung_names, group_key, title):
+    """Print the read hit of every rung for each group (relation type or time gap).
+
+    Args:
+        rows_per_rung (dict): {rung name: list of rows}.
+        rung_names (list of str): The rungs, in table order (columns 0, 1, 2, ...).
+        group_key (str): "question_type" or "time_gap_group".
+        title (str): The line printed above the table.
+
+    Returns:
+        dict: {group: {rung name: read hit rate}}, for saving.
+    """
+    first_rows = rows_per_rung[rung_names[0]]
+    groups = []
+    for row in first_rows:
+        if row[group_key] not in groups:
+            groups.append(row[group_key])
+    groups.sort()
+
+    print()
+    print(f"  {title} (columns = rung numbers above):")
+    header = f"    {'Group':<14} {'Samples':>7}"
+    for rung_name in rung_names:
+        rung_number = rung_name.split(" ")[0]
+        header = header + f" {rung_number:>7}"
+    print(header)
+    print(f"    {'-' * 14} {'-' * 7}" + f" {'-' * 7}" * len(rung_names))
+
+    table = {}
+    for group in groups:
+        table[group] = {}
+        line = ""
+        number_of_samples = 0
+        for rung_name in rung_names:
+            group_rows = []
+            for row in rows_per_rung[rung_name]:
+                if row[group_key] == group:
+                    group_rows.append(row)
+            number_of_samples = len(group_rows)
+            averages = average_search_rows(group_rows)
+            table[group][rung_name] = averages["read_hit_rate"]
+            line = line + f" {averages['read_hit_rate'] * 100:>6.1f}%"
+        print(f"    {group:<14} {number_of_samples:>7}" + line)
+    return table
+
+
+def run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments):
+    """Ladder on LoCoMo-Plus: does each search find the cue turns of the trigger? (no model calls)
+
+    For every sample: base notes moved + cue notes -> graph -> every search ->
+    which turns are read -> were the cue turns read? Rung 0 reads only the last
+    turns (no search), as a reference.
+
+    Args:
+        conversations (list of dict): The LoCoMo-Plus samples of the split.
+        memory (LocomoPlusMemory): Builds each sample's notes.
+        cue_notes_by_id (dict): {sample id: cue notes} (from --part notes).
+        arguments (argparse.Namespace): The terminal settings (note_scoring,
+            turn_choice, window, max_opened_turns, link_weight_counts,
+            half_life_days, old_note_factor, split, verbose).
+
+    Returns:
+        None. The tables are printed and saved.
+    """
+    print_title("Stage 5b ladder: does the search find the old cue? (LoCoMo-Plus)")
+
+    # Step 1: only samples whose cue notes are made.
+    ready_conversations = []
+    for conversation in conversations:
+        if conversation["conversation_id"] in cue_notes_by_id:
+            ready_conversations.append(conversation)
+    number_missing = len(conversations) - len(ready_conversations)
+    print(f"  Samples: {len(ready_conversations)} ready | {number_missing} without cue notes (run --part notes first)")
+    if len(ready_conversations) == 0:
+        return
+
+    recent_turn_count = arguments.max_opened_turns * (2 * arguments.window + 1)
+    recent_rung_name = f"0 last {recent_turn_count} turns (no search)"
+    print(
+        f"  Settings: graph note scoring {arguments.note_scoring} | turns {arguments.turn_choice}, window {arguments.window}, "
+        f"{arguments.max_opened_turns} opened | note budget {config.SEARCH_NOTES_TOKEN_BUDGET} tokens"
+    )
+
+    graph_builder = GraphBuilder(
+        verbose=False,
+        link_weight_counts=arguments.link_weight_counts,
+        fade_half_life_days=arguments.half_life_days,
+        old_note_factor=arguments.old_note_factor,
+    )
+
+    # Step 2: every sample, every rung.
+    rows_per_rung = {recent_rung_name: []}
+    rung_names = [recent_rung_name]
+    samples_without_cue_notes = 0
+
+    for conversation in tqdm(ready_conversations, desc="  Samples", unit="sample"):
+        question = conversation["questions"][0]
+        turns = conversation["turns"]
+        cue_notes = cue_notes_by_id[conversation["conversation_id"]]
+        cue_has_notes = len(cue_notes) > 0
+        if not cue_has_notes:
+            samples_without_cue_notes = samples_without_cue_notes + 1
+
+        # This sample's graph: moved base notes + cue notes (no model calls).
+        notes = memory.build_notes(conversation, cue_notes)
+        graph = graph_builder.build_graph(notes)
+        speaker_names = find_speaker_names(turns)
+        turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
+
+        # Rung 0: no search, only the last turns.
+        recent_choice = choose_recent_turns(turns, recent_turn_count)
+        rows_per_rung[recent_rung_name].append(
+            make_locomo_plus_row(question, {"picked_notes": []}, recent_choice, cue_has_notes)
+        )
+
+        # Rungs 1 to 7: the Stage 5 searches.
+        for rung_name, search_object in make_ladder_searches(graph, arguments):
+            if rung_name not in rows_per_rung:
+                rows_per_rung[rung_name] = []
+                rung_names.append(rung_name)
+
+            search_result = search_object.search(question["question"], speaker_names)
+            turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
+            rows_per_rung[rung_name].append(
+                make_locomo_plus_row(question, search_result, turn_choice, cue_has_notes)
+            )
+
+    # Step 3: the main table. "Read hit*" counts only samples whose cue made notes
+    # (a cue with no notes cannot be found through the notes at all).
+    print()
+    print(f"  Samples whose cue made no notes: {samples_without_cue_notes} of {len(ready_conversations)}")
+    print()
+    print(f"    {'Search':<34} {'Note hit':>9} {'Read hit':>9} {'Read hit*':>10} {'Read':>6} {'Tokens':>7}")
+    print(f"    {'-' * 34} {'-' * 9} {'-' * 9} {'-' * 10} {'-' * 6} {'-' * 7}")
+
+    table_rows = []
+    for rung_name in rung_names:
+        rows = rows_per_rung[rung_name]
+        averages = average_search_rows(rows)
+
+        rows_with_cue_notes = []
+        for row in rows:
+            if row["cue_has_notes"]:
+                rows_with_cue_notes.append(row)
+        if len(rows_with_cue_notes) > 0:
+            read_hit_with_cue_notes = average_search_rows(rows_with_cue_notes)["read_hit_rate"]
+        else:
+            read_hit_with_cue_notes = 0.0
+
+        averages["search"] = rung_name
+        averages["read_hit_rate_cue_has_notes"] = read_hit_with_cue_notes
+        table_rows.append(averages)
+
+        print(
+            f"    {rung_name:<34} {averages['note_hit_rate'] * 100:>8.1f}% {averages['read_hit_rate'] * 100:>8.1f}% "
+            f"{read_hit_with_cue_notes * 100:>9.1f}% {averages['average_read_turns']:>6.1f} {averages['average_read_tokens']:>7.0f}"
+        )
+
+    # Step 4: by relation type and by time gap.
+    by_type_table = print_locomo_plus_group_table(rows_per_rung, rung_names, "question_type", "Read hit by relation type")
+    by_gap_table = print_locomo_plus_group_table(rows_per_rung, rung_names, "time_gap_group", "Read hit by time gap")
+
+    # Step 5: save the tables and every row (for later checks by hand).
+    results_path = config.GRAPH_RESULTS_FOLDER / (
+        f"ladder_locomo_plus_{arguments.split}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}.json"
+    )
+    save_json_file(results_path, {
+        "settings": {
+            "split": arguments.split,
+            "note_scoring": arguments.note_scoring,
+            "turn_choice": arguments.turn_choice,
+            "window": arguments.window,
+            "max_opened_turns": arguments.max_opened_turns,
+            "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
+            "recent_turns_read": recent_turn_count,
+        },
+        "number_of_samples": len(ready_conversations),
+        "samples_without_cue_notes": samples_without_cue_notes,
+        "table": table_rows,
+        "read_hit_by_relation_type": by_type_table,
+        "read_hit_by_time_gap": by_gap_table,
+        "rows": rows_per_rung,
+    })
+    print()
+    print(f"  Saved: {config.show_path(results_path)}")
+
+
+def run_locomo_plus(groq_client, arguments):
+    """LoCoMo-Plus (Stage 5b): make the cue notes (--part notes) or run the ladder (--part ladder).
+
+    Needs: the LoCoMo-Plus split (python -m data.load_locomo_plus) and the saved
+    checked notes of the base conversation (conv-42, all 629 turns).
+
+    Args:
+        groq_client (GroqClient): The shared Groq client (used only by --part notes).
+        arguments (argparse.Namespace): The terminal settings (part, split,
+            questions, and the graph and search settings).
+
+    Returns:
+        None. Everything is printed and saved in results/graph/.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (cue notes made
+            so far are saved; rerun the same command to continue).
+    """
+    if arguments.part not in ["notes", "ladder"]:
+        print("With --source locomo_plus, use --part notes (cue notes, about 2 helper calls per sample) "
+              "or --part ladder (free).")
+        return
+
+    # Step 1: the samples.
+    print(f"Loading the LoCoMo-Plus {arguments.split} split...")
+    conversations = load_split("locomo_plus", arguments.split)
+    if arguments.questions > 0:
+        conversations = conversations[:arguments.questions]
+    base_conversation_id = conversations[0]["stitch"]["base_conversation_id"]
+
+    # Step 2: the saved checked notes of the base conversation.
+    base_notes_path, base_index = find_base_checked_notes_path(base_conversation_id, arguments)
+    if not base_notes_path.exists():
+        print(f"No saved checked notes at {config.show_path(base_notes_path)}.")
+        print(f"Make them first:  python -m graph.test --source locomo --conversation-index {base_index} --turns 0 --part graph")
+        return
+    base_notes = load_json_file(base_notes_path, [])
+    print(
+        f"Source: LoCoMo-Plus {arguments.split} ({len(conversations)} samples) in {base_conversation_id} "
+        f"| base notes: {len(base_notes)} from {config.show_path(base_notes_path)} | part: {arguments.part}"
+    )
+
+    memory = LocomoPlusMemory(groq_client, base_notes, verbose=arguments.verbose)
+    cue_notes_path = config.GRAPH_RESULTS_FOLDER / f"notes_locomo_plus_{arguments.split}_cues.json"
+
+    # Step 3a: cue notes (about 1 helper call per cue turn; saved after every sample).
+    if arguments.part == "notes":
+        print_title("Stage 5b: cue notes (LoCoMo-Plus)")
+        cue_notes_by_id = memory.make_all_cue_notes(conversations, cue_notes_path)
+
+        number_of_notes = 0
+        samples_without_notes = 0
+        for conversation in conversations:
+            cue_notes = cue_notes_by_id.get(conversation["conversation_id"], [])
+            number_of_notes = number_of_notes + len(cue_notes)
+            if len(cue_notes) == 0:
+                samples_without_notes = samples_without_notes + 1
+
+        print()
+        print(
+            f"  Samples: {len(conversations)} | cue notes: {number_of_notes} | samples whose cue made no notes: "
+            f"{samples_without_notes} | helper calls now: {memory.note_extractor.number_of_helper_calls}"
+        )
+        print(f"  Saved: {config.show_path(cue_notes_path)}")
+
+        # Two examples, to check the notes by eye.
+        for conversation in conversations[:2]:
+            question = conversation["questions"][0]
+            print()
+            print(f"  {conversation['conversation_id']} ({question['question_type']}, {question['time_gap']})")
+            for cue_line in question["cue_text"].split("\n"):
+                print(f"    cue     {cue_line}")
+            for cue_note in cue_notes_by_id.get(conversation["conversation_id"], []):
+                print(f"    note    {cue_note['text']}  [{', '.join(cue_note['mentions'])}]")
+            print(f"    trigger {question['trigger_speaker']}: {question['question']}")
+        groq_client.print_usage_summary()
+        return
+
+    # Step 3b: the ladder (no model calls).
+    cue_notes_by_id = memory.load_cue_notes(cue_notes_path)
+    run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments)
+
+
+# ------------------------------------------------------------------
 # Terminal arguments
 # ------------------------------------------------------------------
 def parse_arguments():
@@ -2354,12 +2760,13 @@ def parse_arguments():
     # Which data, and which parts.
     parser.add_argument(
         "--source",
-        choices=["sample", "locomo", "longmemeval_conversation", "longmemeval"],
+        choices=["sample", "locomo", "longmemeval_conversation", "longmemeval", "locomo_plus"],
         default=config.GRAPH_TEST_DEFAULT_SOURCE,
         help=f"sample = 8 hand-written turns with 2 updates; locomo = the first --turns turns of one "
              f"LoCoMo development conversation; longmemeval_conversation = the same for one "
              f"LongMemEval-S development conversation; longmemeval = the knowledge-update development "
-             f"questions (Stage 2 result only). (Default: {config.GRAPH_TEST_DEFAULT_SOURCE})",
+             f"questions (Stage 2 result only); locomo_plus = LoCoMo-Plus samples placed in conv-42 "
+             f"(Stage 5b; only --part notes and --part ladder). (Default: {config.GRAPH_TEST_DEFAULT_SOURCE})",
     )
     parser.add_argument(
         "--part",
@@ -2374,6 +2781,15 @@ def parse_arguments():
              "(Stage 5: five searches compared, no model calls); answer = Part 9 only (Stage 6: answer "
              "and judge every question). Not used with "
              "--source longmemeval. (Default: all)",
+    )
+
+    # LoCoMo-Plus only.
+    parser.add_argument(
+        "--split",
+        choices=["dev", "test"],
+        default=config.DEFAULT_SPLIT,
+        help=f"Only with --source locomo_plus: which split (the test split is for Phase 7). "
+             f"(Default: {config.DEFAULT_SPLIT})",
     )
 
     # LoCoMo only.
@@ -2576,6 +2992,8 @@ def main():
             run_locomo(groq_client, arguments)
         elif arguments.source == "longmemeval_conversation":
             run_longmemeval_conversation(groq_client, arguments)
+        elif arguments.source == "locomo_plus":
+            run_locomo_plus(groq_client, arguments)
         else:
             run_longmemeval(groq_client, arguments)
     except AllKeysUsedUpError as error:

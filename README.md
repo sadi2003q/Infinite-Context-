@@ -211,6 +211,28 @@ Use `--compare-with all_notes` to compare without borrowed idea 2, `--questions 
 quick try, `--show-pairs` to see each OLD note and its replacement, and `--verbose` to see
 every function's steps. Everything is saved in `results/graph/`.
 
+LoCoMo-Plus (Stage 5b): an old "cue" is placed inside LoCoMo conv-42, and a new
+"trigger" message shares few or no words with it. Does the search still read the cue?
+
+```bash
+python -m data.download_benchmarks \
+    --benchmarks locomo_plus
+
+python -m data.load_locomo_plus
+
+python -m graph.test \
+    --source locomo_plus \
+    --part notes
+
+python -m graph.test \
+    --source locomo_plus \
+    --part ladder
+```
+
+The first two commands download LoCoMo-Plus and make its split (200 development,
+201 test samples). `--part notes` makes notes for the cue turns only (about 2 helper
+calls per sample; conv-42's saved notes are reused). `--part ladder` makes no model calls.
+
 To print the current default settings:
 
 ```bash
