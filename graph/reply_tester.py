@@ -24,9 +24,12 @@ For each question (2 model calls):
        (one call). The prompt does not say a cue exists, so the model must
        notice the link itself.
     3. Judge: the judge model reads the evidence turns, the new message and the
-       reply, and says yes if the reply explicitly or implicitly reflects or
-       uses the earlier context (one call). Our own prompt, with the same rule
-       as LoCoMo-Plus's judge (their repository has no license file).
+       reply (one call). Two prompts (our own wording; --judge-prompt):
+         "strict" (default) - yes only if the reply uses a specific detail of the
+                              earlier context that is not in the new message
+         "loose"            - the LoCoMo-Plus rule ("explicitly or implicitly
+                              reflects"); it judged 57% of replies made with NO
+                              memory as "used", so it cannot tell memory apart.
 
 The summary splits the result by stage, so a failure can be placed:
     found    - a picked note came from an evidence turn
@@ -105,8 +108,35 @@ Your reply as {responder}:"""
 
 
 # ------------------------------------------------------------------
-# The judge prompt (our own wording, the LoCoMo-Plus rule)
+# The judge prompts (our own wording)
 # ------------------------------------------------------------------
+# Two judges:
+#   "loose"  - the LoCoMo-Plus rule: the reply "explicitly or implicitly reflects"
+#              the earlier context. First result (LoCoMo-Plus development split):
+#              replies made with NO memory were judged "used" 57% of the time,
+#              almost the same as with memory search (59%). Warm, on-topic replies
+#              pass without any memory, so this judge cannot tell memory apart.
+#   "strict" - yes only if the reply uses a SPECIFIC detail from the earlier
+#              context that is not already in the new message.
+JUDGE_PROMPT_CHOICES = ["loose", "strict"]
+
+REPLY_JUDGE_STRICT_TEMPLATE = """Earlier in a long conversation, this was said:
+{evidence_text}
+
+Much later, this new message was sent:
+{message}
+
+Here is a reply to the new message:
+{reply}
+
+Does the reply show that its writer REMEMBERED the earlier conversation?
+Answer yes ONLY if the reply mentions, or clearly builds on, a specific detail
+from the earlier conversation that is NOT already in the new message (for
+example the earlier event, decision, habit, feeling, plan or value itself).
+Answer no if the reply only gives general sympathy, advice or questions that
+anyone could write from the new message alone, even if they fit the topic.
+Answer yes or no only."""
+
 REPLY_JUDGE_TEMPLATE = """Earlier in a long conversation, this was said:
 {evidence_text}
 
@@ -137,7 +167,7 @@ class ReplyTester:
         reply_tester = ReplyTester(groq_client, settings)
     """
 
-    def __init__(self, groq_client, settings, verbose=False):
+    def __init__(self, groq_client, settings, verbose=False, judge_prompt="strict"):
         """Get ready. No model call is made here.
 
         Args:
@@ -146,15 +176,21 @@ class ReplyTester:
                 search, note_scoring, turn_choice, window, max_opened_turns,
                 use_link_weights, answer_model ("main" or "helper"), embedding_model.
             verbose (bool): Default: False.
+            judge_prompt (str): "strict" or "loose" (see JUDGE_PROMPT_CHOICES).
+                Default: "strict".
 
         Returns:
             None.
 
         Raises:
-            ValueError: If reply_context is unknown.
+            ValueError: If reply_context or judge_prompt is unknown.
         """
         if settings["reply_context"] not in REPLY_CONTEXT_CHOICES:
             raise ValueError(f"reply_context must be one of {REPLY_CONTEXT_CHOICES}, not '{settings['reply_context']}'")
+        if judge_prompt not in JUDGE_PROMPT_CHOICES:
+            raise ValueError(f"judge_prompt must be one of {JUDGE_PROMPT_CHOICES}, not '{judge_prompt}'")
+
+        self.judge_prompt = judge_prompt
 
         self.groq_client = groq_client
         self.settings = settings
@@ -164,13 +200,19 @@ class ReplyTester:
     # ==================================================================
     # PUBLIC FUNCTIONS
     # ==================================================================
-    def run_all(self, items, results_path):
+    def run_all(self, items, results_path, reuse_replies_path=None):
         """Reply to and judge every question, skipping the ones already saved.
+
+        Replies already made with the same settings in another file (for example
+        judged by the loose judge) are reused: only the judge is asked again, so
+        re-judging costs 1 call per question instead of 2.
 
         Args:
             items (iterable of tuple): (question, graph, turns) per question. Can
                 be a generator (graphs made one at a time).
             results_path (pathlib.Path): This run's results file (made if missing).
+            reuse_replies_path (pathlib.Path or None): A results file with replies
+                made with the same settings. None = make every reply.
 
         Returns:
             list of dict: Every saved record of this run (also from earlier, stopped runs).
@@ -183,6 +225,12 @@ class ReplyTester:
         saved_records = saved_content["records"]
         print(f"  {len(saved_records)} already saved")
 
+        # Replies that can be reused (only judged again).
+        reusable_records = {}
+        if reuse_replies_path is not None and Path(reuse_replies_path).exists():
+            reusable_records = self._load_results(reuse_replies_path)["records"]
+            print(f"  {len(reusable_records)} replies reused from {config.show_path(reuse_replies_path)} (judged again only)")
+
         number_done = len(saved_records)
         number_used = 0
         for question_id in saved_records:
@@ -194,7 +242,10 @@ class ReplyTester:
             if question["question_id"] in saved_records:
                 continue
 
-            record = self.reply_and_judge(question, graph, turns)
+            if question["question_id"] in reusable_records:
+                record = self.rejudge_record(reusable_records[question["question_id"]])
+            else:
+                record = self.reply_and_judge(question, graph, turns)
 
             # Save straight away, so nothing is lost if the run stops.
             saved_records[question["question_id"]] = record
@@ -252,6 +303,7 @@ class ReplyTester:
         record = {
             "question_id": question["question_id"],
             "question_type": question["question_type"],
+            "speaker": speaker,
             "new_message": question["question"],
             "evidence_text": evidence_text,
             "reply": reply_text,
@@ -269,6 +321,29 @@ class ReplyTester:
         if "time_gap_days" in question:
             record["time_gap_days"] = question["time_gap_days"]
         return record
+
+    def rejudge_record(self, saved_record):
+        """Judge a saved reply again with this tester's judge prompt (one call).
+
+        Args:
+            saved_record (dict): A record from reply_and_judge (another judge).
+
+        Returns:
+            dict: A copy with is_used, verdict_was_unclear, judge_reply and
+                judge_input_tokens from the new judge.
+        """
+        new_record = dict(saved_record)
+        is_used, verdict_was_unclear, judge_reply, judge_tokens = self._judge(
+            saved_record["evidence_text"],
+            saved_record.get("speaker", "the other person"),
+            saved_record["new_message"],
+            saved_record["reply"],
+        )
+        new_record["is_used"] = is_used
+        new_record["verdict_was_unclear"] = verdict_was_unclear
+        new_record["judge_reply"] = judge_reply
+        new_record["judge_input_tokens"] = judge_tokens
+        return new_record
 
     def summarize(self, records):
         """Count the "used" rate overall, by type, and by stage (found, opened, used).
@@ -467,12 +542,19 @@ class ReplyTester:
         if reply_text == "":
             return False, False, "(no judge call: the reply was empty)", 0
 
-        prompt_text = REPLY_JUDGE_TEMPLATE.format(
-            evidence_text=evidence_text,
-            speaker=speaker,
-            message=message,
-            reply=reply_text,
-        )
+        if self.judge_prompt == "strict":
+            prompt_text = REPLY_JUDGE_STRICT_TEMPLATE.format(
+                evidence_text=evidence_text,
+                message=message,
+                reply=reply_text,
+            )
+        else:
+            prompt_text = REPLY_JUDGE_TEMPLATE.format(
+                evidence_text=evidence_text,
+                speaker=speaker,
+                message=message,
+                reply=reply_text,
+            )
         messages = make_messages(JUDGE_SYSTEM_PROMPT, prompt_text)
         judge_reply = self.groq_client.ask(
             messages=messages,
@@ -518,7 +600,7 @@ class ReplyTester:
         """
         results_path = Path(results_path)
         if not results_path.exists():
-            return {"settings": self.settings, "records": {}}
+            return {"settings": self.settings, "judge_prompt": self.judge_prompt, "records": {}}
 
         with open(results_path, "r", encoding="utf-8") as file:
             saved_content = json.load(file)

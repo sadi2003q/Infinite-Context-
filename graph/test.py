@@ -147,6 +147,7 @@ from graph.locomo_plus_memory import LocomoPlusMemory
 from graph.meaning_search import MeaningSearch
 from graph.graph_rerank_search import GraphRerankSearch
 from graph.meaning_link_search import MeaningLinkSearch
+from graph.reply_tester import JUDGE_PROMPT_CHOICES
 from graph.reply_tester import REPLY_CONTEXT_CHOICES
 from graph.reply_tester import ReplyTester
 from graph.graph_answerer import GraphAnswerer
@@ -2904,11 +2905,19 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
     else:
         settings_text = f"{settings['reply_context']}_opened{settings['max_opened_turns']}_window{settings['window']}_{settings['answer_model']}"
 
-    reply_tester = ReplyTester(groq_client, settings, verbose=arguments.verbose)
+    reply_tester = ReplyTester(groq_client, settings, verbose=arguments.verbose, judge_prompt=arguments.judge_prompt)
+    print(f"  Judge prompt: {arguments.judge_prompt}")
+
+    # Loose-judge files keep their first names; strict-judge files add "_judge-strict".
+    # A strict run reuses the replies of the loose run with the same settings (judge only).
+    judge_text = ""
+    if arguments.judge_prompt == "strict":
+        judge_text = "_judge-strict"
 
     summaries = []
     for run_number in range(1, arguments.runs + 1):
-        results_path = config.GRAPH_RESULTS_FOLDER / f"replies_locomo_plus_{arguments.split}_{settings_text}_run{run_number}.json"
+        results_path = config.GRAPH_RESULTS_FOLDER / f"replies_locomo_plus_{arguments.split}_{settings_text}{judge_text}_run{run_number}.json"
+        loose_results_path = config.GRAPH_RESULTS_FOLDER / f"replies_locomo_plus_{arguments.split}_{settings_text}_run{run_number}.json"
         print()
         print(f"  Run {run_number} of {arguments.runs} -> {config.show_path(results_path)}")
 
@@ -2916,16 +2925,20 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
             results_path.unlink()
             print("  (--fresh: the saved replies of this run were deleted)")
 
+        reuse_replies_path = None
+        if arguments.judge_prompt == "strict" and not arguments.fresh:
+            reuse_replies_path = loose_results_path
+
         items = make_locomo_plus_reply_items(ready_conversations, memory, cue_notes_by_id, arguments)
-        records = reply_tester.run_all(items, results_path)
+        records = reply_tester.run_all(items, results_path, reuse_replies_path)
         summary = reply_tester.summarize(records)
         summaries.append(summary)
         print(f"  Run {run_number}: used {summary['used_rate'] * 100:.1f}% of {summary['number_of_questions']} samples")
 
     print_reply_summary(summaries, settings["reply_context"])
 
-    summary_path = config.GRAPH_RESULTS_FOLDER / f"replies_locomo_plus_{arguments.split}_{settings_text}_summary.json"
-    save_json_file(summary_path, {"settings": settings, "runs": summaries})
+    summary_path = config.GRAPH_RESULTS_FOLDER / f"replies_locomo_plus_{arguments.split}_{settings_text}{judge_text}_summary.json"
+    save_json_file(summary_path, {"settings": settings, "judge_prompt": arguments.judge_prompt, "runs": summaries})
     print()
     print(f"  Saved: {config.show_path(summary_path)}")
     groq_client.print_usage_summary()
@@ -3207,6 +3220,15 @@ def parse_arguments():
              "search = the memory search (--search, --max-opened-turns, --window); recent = only the "
              "last turns of the chat (a plain chat model); evidence = the cue turns themselves (perfect "
              "memory, the upper limit); none = no memory (the lower limit). (Default: search)",
+    )
+    parser.add_argument(
+        "--judge-prompt",
+        choices=JUDGE_PROMPT_CHOICES,
+        default=config.REPLY_JUDGE_PROMPT,
+        help=f"Only with --source locomo_plus --part answer: strict = yes only if the reply uses a "
+             f"specific detail of the old cue; loose = the LoCoMo-Plus rule (judged 57% of no-memory "
+             f"replies as 'used'). A strict run reuses the replies of the loose run with the same "
+             f"settings and only judges again. (Default: {config.REPLY_JUDGE_PROMPT})",
     )
     parser.add_argument(
         "--embedding-model",

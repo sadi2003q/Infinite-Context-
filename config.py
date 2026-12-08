@@ -517,6 +517,14 @@ SEARCH_TRACE_TOP_NODES = 10
 #   "helper" - gpt-oss-20b (HELPER_MODEL_NAME), to save the main model's budget
 MEMORY_ANSWER_MODEL = "main"
 
+# Stage 6b, the reply test (LoCoMo-Plus, graph/reply_tester.py): which judge prompt.
+#   "strict" - yes only if the reply uses a specific detail of the old cue that is
+#              not in the new message
+#   "loose"  - the LoCoMo-Plus rule ("explicitly or implicitly reflects the cue");
+#              first result: 57% "used" with NO memory vs 59% with meaning search,
+#              so it cannot tell memory apart -> strict is the default.
+REPLY_JUDGE_PROMPT = "strict"
+
 # Stage 6, the answer test (python -m graph.test --part answer): how many runs.
 # The plan asks for 3 runs of every setting.
 ANSWER_TEST_RUNS = 3
