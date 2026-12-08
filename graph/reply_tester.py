@@ -22,7 +22,9 @@ For each question (2 model calls):
                       looks linked by chance)
     2. Reply: the main model replies to the new message, as the other speaker
        (one call). The prompt does not say a cue exists, so the model must
-       notice the link itself.
+       notice the link itself. With --recall-step, the helper model first
+       writes at most two lines on what from the memory connects to the new
+       message, and they are added to the reply prompt (one more call).
     3. Judge: the judge model reads the evidence turns, the new message and the
        reply (one call). Two prompts (our own wording; --judge-prompt):
          "strict" (default) - yes only if the reply uses a specific detail of the
@@ -99,12 +101,53 @@ NOTES:
 {notes_text}
 
 CONVERSATION TURNS:
-{turns_text}
+{turns_text}{recall_section}
 
 NEW MESSAGE ({date}) from {speaker}:
 {message}
 
 Your reply as {responder}:"""
+
+
+# ------------------------------------------------------------------
+# The optional "recall before reply" step (--recall-step)
+# ------------------------------------------------------------------
+# First result: even with the cue ALONE as memory, Qwen's reply used it only
+# 51.5% of the time (strict judge) - the model often does not notice that an
+# earlier moment matters when no words match. So, before replying, the helper
+# model is asked one question: which earlier moment connects to the new
+# message, and how? Its short answer is shown to the replying model.
+RECALL_SYSTEM_PROMPT = """You help a person remember. You read their MEMORY of earlier
+conversations with a friend, and a NEW MESSAGE from that friend.
+
+Find the earlier moment(s) in the memory that connect to the new message, EVEN IF
+THEY SHARE NO WORDS: an earlier event that explains a feeling now, an earlier goal,
+plan or habit the new message touches, an earlier value it goes against, or an
+earlier state that changed.
+
+Write at most two short lines, each naming the earlier moment and how it connects.
+Example: "Earlier Nate's phone alarm failed before his exam and he bought two alarm
+clocks - his panic on early mornings likely comes from that."
+If nothing in the memory connects, write: nothing."""
+
+RECALL_USER_TEMPLATE = """MEMORY
+
+NOTES:
+{notes_text}
+
+CONVERSATION TURNS:
+{turns_text}
+
+NEW MESSAGE ({date}) from {speaker}:
+{message}
+
+What from the memory connects to this new message?"""
+
+# The recalled lines are added to the reply prompt under this heading.
+RECALL_SECTION_TEMPLATE = """
+
+WHAT YOU RECALL ABOUT THIS (from your memory):
+{recall_text}"""
 
 
 # ------------------------------------------------------------------
@@ -282,12 +325,25 @@ class ReplyTester:
         picked_notes, read_turns = self._choose_memory(question, graph, turns)
         evidence_found, evidence_opened = self._check_evidence(question, picked_notes, read_turns)
 
-        # Step 2: the reply (one call).
         speaker, responder = self._find_speakers(question, turns)
+        notes_text = self.graph_answerer._format_notes(picked_notes)
+        turns_text = self.graph_answerer._format_turns(read_turns, turns)
+
+        # Step 2a (only with the recall step): the helper model says what from
+        # the memory connects to the new message (one helper call).
+        recall_text = ""
+        recall_input_tokens = 0
+        recall_section = ""
+        if self.settings.get("recall_step", False):
+            recall_text, recall_input_tokens = self._recall(notes_text, turns_text, question, speaker)
+            recall_section = RECALL_SECTION_TEMPLATE.format(recall_text=recall_text)
+
+        # Step 2b: the reply (one call).
         system_text = REPLY_SYSTEM_PROMPT.format(responder=responder, speaker=speaker)
         user_text = REPLY_USER_TEMPLATE.format(
-            notes_text=self.graph_answerer._format_notes(picked_notes),
-            turns_text=self.graph_answerer._format_turns(read_turns, turns),
+            notes_text=notes_text,
+            turns_text=turns_text,
+            recall_section=recall_section,
             date=question.get("question_date", ""),
             speaker=speaker,
             message=question["question"],
@@ -306,6 +362,7 @@ class ReplyTester:
             "speaker": speaker,
             "new_message": question["question"],
             "evidence_text": evidence_text,
+            "recall_text": recall_text,
             "reply": reply_text,
             "is_used": is_used,
             "judge_reply": judge_reply,
@@ -315,6 +372,7 @@ class ReplyTester:
             "picked_notes": len(picked_notes),
             "read_turns": read_turns,
             "reply_input_tokens": model_reply.prompt_tokens,
+            "recall_input_tokens": recall_input_tokens,
             "judge_input_tokens": judge_tokens,
             "seconds_taken": round(time.time() - start_time, 2),
         }
@@ -458,6 +516,34 @@ class ReplyTester:
         search_result = search_object.search(question["question"], speaker_names)
         turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
         return search_result["picked_notes"], turn_choice["read_turns"]
+
+    def _recall(self, notes_text, turns_text, question, speaker):
+        """Ask the helper model what from the memory connects to the new message (one call).
+
+        Args:
+            notes_text (str): The notes shown, formatted.
+            turns_text (str): The turns shown, formatted.
+            question (dict): The new message (question, question_date).
+            speaker (str): Who sent the new message.
+
+        Returns:
+            tuple: (recall_text, input_tokens). recall_text is at most a few lines,
+                or "nothing".
+        """
+        user_text = RECALL_USER_TEMPLATE.format(
+            notes_text=notes_text,
+            turns_text=turns_text,
+            date=question.get("question_date", ""),
+            speaker=speaker,
+            message=question["question"],
+        )
+        messages = make_messages(RECALL_SYSTEM_PROMPT, user_text)
+        recall_reply = self.groq_client.ask_helper_model(messages)
+
+        recall_text = recall_reply.text.strip()
+        if recall_text == "":
+            recall_text = "nothing"
+        return recall_text, recall_reply.prompt_tokens
 
     def _check_evidence(self, question, picked_notes, read_turns):
         """Was the evidence found (a picked note from an evidence turn) and opened (an evidence turn read)?

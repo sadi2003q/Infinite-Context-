@@ -2847,9 +2847,8 @@ def print_reply_summary(summaries, reply_context):
     print("  Used by question type (last run):")
     for question_type, type_part in summaries[-1]["by_type"].items():
         print(f"    {question_type:<14} {type_part['used_rate'] * 100:>6.1f}%  ({type_part['questions']} questions)")
-    print(f"  Unclear judge verdicts (last run): {summaries[-1]['unclear_verdicts']}")
-    print("  (Found = a picked note came from the cue; Opened = a cue turn was shown word for word;")
-    print("   Used = the judge says the reply uses the cue.)")
+    if summaries[-1]["unclear_verdicts"] > 0:
+        print(f"  Unclear judge verdicts (last run): {summaries[-1]['unclear_verdicts']}")
 
 
 def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_id, arguments):
@@ -2890,10 +2889,14 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
         "answer_model": arguments.answer_model,
         "embedding_model": config.EMBEDDING_MODEL_NAME,
     }
+    # Added only when switched on, so files made before this option still match their settings.
+    if arguments.recall_step:
+        settings["recall_step"] = True
     print(
         f"  Samples: {len(ready_conversations)} | runs: {arguments.runs} | memory: {settings['reply_context']} "
         f"| search {settings['search']}, {settings['max_opened_turns']} opened, window {settings['window']} "
-        f"| reply model {settings['answer_model']} | judge {config.JUDGE_MODEL_NAME}"
+        f"| reply model {settings['answer_model']} | judge {config.JUDGE_MODEL_NAME} "
+        f"| recall step: {'on' if arguments.recall_step else 'off'}"
     )
 
     # The file name carries the settings that change the result.
@@ -2910,6 +2913,9 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
 
     # Loose-judge files keep their first names; strict-judge files add "_judge-strict".
     # A strict run reuses the replies of the loose run with the same settings (judge only).
+    if arguments.recall_step:
+        settings_text = settings_text + "_recall"
+
     judge_text = ""
     if arguments.judge_prompt == "strict":
         judge_text = "_judge-strict"
@@ -3222,6 +3228,18 @@ def parse_arguments():
              "memory, the upper limit); none = no memory (the lower limit). (Default: search)",
     )
     parser.add_argument(
+        "--recall-step",
+        action="store_true",
+        help="Only with --source locomo_plus --part answer: before replying, the helper model writes "
+             "at most two lines on what from the memory connects to the new message; they are added "
+             "to the reply prompt (one more helper call per sample).",
+    )
+    parser.add_argument(
+        "--show-key-messages",
+        action="store_true",
+        help="Print every API key switch and wait (hidden by default to keep the output short).",
+    )
+    parser.add_argument(
         "--judge-prompt",
         choices=JUDGE_PROMPT_CHOICES,
         default=config.REPLY_JUDGE_PROMPT,
@@ -3316,7 +3334,8 @@ def main():
     # The embedding model chosen in the terminal is used by every meaning-based search.
     config.EMBEDDING_MODEL_NAME = arguments.embedding_model
 
-    groq_client = GroqClient()
+    # Key switches and waits are printed only when asked for (shorter output).
+    groq_client = GroqClient(show_messages=arguments.show_key_messages)
 
     try:
         if arguments.source == "sample":
