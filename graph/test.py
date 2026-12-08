@@ -18,7 +18,8 @@ The full pipeline, one part after the other:
             chooses the raw turns to open (borrowed idea 1) and adds the
             surrounding-turns window; SearchTrace saves a trace per question.
             Prints the evidence hit rate for every setting (no model calls).
-    Part 7, ask (Stage 4 try-out): you type a question; the search runs, the
+    Part 7, ask (Stage 4 try-out): one question (typed with --question, or a
+            benchmark question chosen with --question-index); the search runs, the
             main model answers from what it found (one call), the terminal shows
             the question, the answer and the full context, and an HTML page
             shows the answer's path through the graph.
@@ -48,8 +49,8 @@ Which parts to run (--part):
               same notes are reused, so a rerun costs nothing)
     picture   Part 5 only, on the saved graph (with its labels, if made)
     search    Part 6 only, on the saved graph (no model calls). Not part of "all".
-    ask       Part 7 only, on the saved graph: --question "...", or type questions
-              one after another when --question is not given. Not part of "all".
+    ask       Part 7 only, on the saved graph: answers --question "...", or, without
+              it, benchmark question --question-index (0 = the first). Not part of "all".
 
 Run it from the project folder, for example:
 
@@ -1219,19 +1220,27 @@ def print_search_by_type(rows, arguments):
 # ------------------------------------------------------------------
 # Part 7: ask a question (Stage 4 try-out, one model call per question)
 # ------------------------------------------------------------------
-def print_answer_block(answer_result):
+def print_answer_block(answer_result, question, evidence_check):
     """Print the question, the answer and the full context sent to the model.
+
+    For a benchmark question, the correct answer and whether the search reached
+    the evidence turns are printed too.
 
     Args:
         answer_result (dict): From GraphAnswerer.answer.
+        question (dict): The question (common format). For a typed question,
+            "answer" is "" and there are no evidence turns.
+        evidence_check (dict or None): From check_evidence, or None for a typed question.
 
     Returns:
         None.
 
     Example:
-        print_answer_block(answer_result)
+        print_answer_block(answer_result, question, evidence_check)
         # Question: What is the name of Melanie's dog?
         # Answer:   Max.
+        # Correct:  Max   (benchmark answer)
+        # Evidence: turns [5] | found by a note: True | read: True
         # (three empty lines)
         # Context:
         # ----- System prompt -----
@@ -1240,6 +1249,16 @@ def print_answer_block(answer_result):
     print()
     print(f"Question: {answer_result['question']}")
     print(f"Answer:   {answer_result['answer']}")
+
+    # Only benchmark questions have a correct answer and evidence turns.
+    if question.get("answer", "") != "":
+        print(f"Correct:  {question['answer']}   (benchmark answer)")
+    if evidence_check is not None:
+        print(
+            f"Evidence: turns {evidence_check['evidence_turns']} | found by a note: {evidence_check['note_turns_hit']} "
+            f"| read: {evidence_check['any_hit']}"
+        )
+
     print()
     print()
     print()
@@ -1256,18 +1275,71 @@ def print_answer_block(answer_result):
     )
 
 
-def answer_one_question(question_text, question_number, tools, graph, turns, results_file_name, arguments):
-    """Search, answer and draw the answer path for one question.
+def choose_ask_question(questions, arguments):
+    """Choose the question for Part 7: the typed one (--question), or a benchmark question (--question-index).
 
     Args:
-        question_text (str): The question.
-        question_number (int): Its position in this run (1, 2, ...), used in file names.
-        tools (dict): The ready classes: graph_search, turn_scorer, graph_answerer,
-            answer_path_picture, search_trace, and the run's time stamp.
+        questions (list of dict or None): The source's questions (common format).
+        arguments (argparse.Namespace): The terminal settings (question, question_index).
+
+    Returns:
+        dict: The question in the common format. A typed question gets the id
+            "typed_question", type "typed in the terminal", answer "" and no
+            evidence turns.
+
+    Raises:
+        ValueError: If no question was typed and the source has no questions.
+        IndexError: If --question-index is larger than the number of questions.
+
+    Example:
+        question = choose_ask_question(conversation["questions"], arguments)
+        # question["question"] -> the first benchmark question (index 0)
+    """
+    # A question typed in the terminal.
+    if arguments.question != "":
+        return {
+            "question_id": "typed_question",
+            "question_type": "typed in the terminal",
+            "question": arguments.question,
+            "answer": "",
+            "evidence_turn_numbers": [],
+        }
+
+    # Otherwise, one benchmark question.
+    if questions is None or len(questions) == 0:
+        raise ValueError("This source has no benchmark questions; give one with --question \"...\".")
+
+    if arguments.question_index < 0 or arguments.question_index >= len(questions):
+        raise IndexError(
+            f"--question-index {arguments.question_index} is too large: this source has "
+            f"{len(questions)} questions (0 to {len(questions) - 1})."
+        )
+
+    return questions[arguments.question_index]
+
+
+def run_ask_part(groq_client, graph, turns, questions, results_file_name, arguments):
+    """Part 7: answer ONE question from the graph memory, show the context and draw the answer path.
+
+    With --question "...", that question is answered. Without it, the benchmark
+    question number --question-index is answered (0 = the first), and its correct
+    answer and evidence turns are shown next to the model's answer.
+
+    Steps:
+        1. choose_ask_question  - the typed or the benchmark question
+        2. GraphSearch.search, then TurnScorer.choose_turns (no model calls)
+        3. GraphAnswerer.answer (one model call)
+        4. print the answer block; save the trace, the answer and the picture
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
         graph (dict): The saved graph.
-        turns (list of dict): The chat turns.
-        results_file_name (str): Used in the picture file name.
-        arguments (argparse.Namespace): The terminal settings.
+        turns (list of dict): The turns the graph was built from.
+        questions (list of dict or None): The source's questions.
+        results_file_name (str): Used in the file names.
+        arguments (argparse.Namespace): The terminal settings (question,
+            question_index, turn_choice, window, max_opened_turns,
+            no_link_weights, answer_model, verbose).
 
     Returns:
         None. Everything is printed and saved.
@@ -1276,61 +1348,7 @@ def answer_one_question(question_text, question_number, tools, graph, turns, res
         AllKeysUsedUpError: If every Groq key is used up for today.
 
     Example:
-        answer_one_question("What is Melanie's dog called?", 1, tools, graph, turns, "sample", arguments)
-    """
-    # Step 1: search the graph and choose the turns (no model calls).
-    speaker_names = find_speaker_names(turns)
-    search_result = tools["graph_search"].search(question_text, speaker_names)
-    turn_choice = tools["turn_scorer"].choose_turns(search_result["picked_notes"])
-
-    # Step 2: answer from what was found (one model call).
-    answer_result = tools["graph_answerer"].answer(question_text, search_result, turn_choice, turns)
-    print_answer_block(answer_result)
-
-    # Step 3: save the trace, the answer and the answer-path picture.
-    question_id = f"{tools['time_stamp']}_q{question_number}"
-    question = {
-        "question_id": question_id,
-        "question_type": "typed in the terminal",
-        "question": question_text,
-        "answer": answer_result["answer"],
-    }
-    text_path, json_path = tools["search_trace"].save_trace(question, search_result, turn_choice, None)
-
-    answer_path = tools["search_trace"].run_folder / f"{question_id}_answer.json"
-    save_json_file(answer_path, answer_result)
-
-    picture_path = config.GRAPH_RESULTS_FOLDER / f"answer_path_{results_file_name}_{question_id}.html"
-    tools["answer_path_picture"].make_answer_picture(graph, search_result, turn_choice, answer_result, turns, picture_path)
-
-    print(f"Trace:   {config.show_path(text_path)} (and .json, and {answer_path.name})")
-    print(f"Picture: {config.show_path(picture_path)}")
-    print(f"  Mac:    open {config.show_path(picture_path)}")
-    print(f"  Ubuntu: xdg-open {config.show_path(picture_path)}")
-
-
-def run_ask_part(groq_client, graph, turns, results_file_name, arguments):
-    """Part 7: answer questions typed in the terminal, from the graph memory.
-
-    With --question "...", that one question is answered. Without it, you type
-    questions one after another; an empty line (or "exit") stops.
-
-    Args:
-        groq_client (GroqClient): The shared Groq client.
-        graph (dict): The saved graph.
-        turns (list of dict): The turns the graph was built from.
-        results_file_name (str): Used in the file names.
-        arguments (argparse.Namespace): The terminal settings (question,
-            turn_choice, window, max_opened_turns, no_link_weights, answer_model, verbose).
-
-    Returns:
-        None.
-
-    Raises:
-        AllKeysUsedUpError: If every Groq key is used up for today.
-
-    Example:
-        run_ask_part(groq_client, graph, turns, "sample", arguments)
+        run_ask_part(groq_client, graph, turns, conversation["questions"], "locomo_conversation1_419turns", arguments)
     """
     print_title("Part 7: ask the graph memory")
     print(
@@ -1338,34 +1356,49 @@ def run_ask_part(groq_client, graph, turns, results_file_name, arguments):
         f"| turns: {arguments.turn_choice}, window {arguments.window} | answer model: {arguments.answer_model}"
     )
 
-    # Get every class ready once.
+    # Step 1: which question.
+    question = choose_ask_question(questions, arguments)
+    if question["question_id"] != "typed_question":
+        print(f"  Benchmark question {arguments.question_index} of {len(questions)} ({question['question_type']})")
+
+    # Step 2: search the graph and choose the turns (no model calls).
+    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights)
+    turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
+    search_result = graph_search.search(question["question"], find_speaker_names(turns))
+    turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
+
+    # Did the search reach the evidence? (benchmark questions only)
+    evidence_check = None
+    if len(question.get("evidence_turn_numbers", [])) > 0:
+        evidence_check = check_evidence(question, search_result, turn_choice)
+
+    # Step 3: answer from what was found (one model call).
+    graph_answerer = GraphAnswerer(groq_client, verbose=arguments.verbose, answer_model=arguments.answer_model)
+    answer_result = graph_answerer.answer(question["question"], search_result, turn_choice, turns)
+
+    # Step 4: print, then save the trace, the answer and the answer-path picture.
+    print_answer_block(answer_result, question, evidence_check)
+
     time_stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    tools = {
-        "time_stamp": time_stamp,
-        "graph_search": GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights),
-        "turn_scorer": make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments),
-        "graph_answerer": GraphAnswerer(groq_client, verbose=arguments.verbose, answer_model=arguments.answer_model),
-        "answer_path_picture": AnswerPathPicture(verbose=arguments.verbose),
-        "search_trace": SearchTrace(f"phase3_stage4_answers_{results_file_name}", verbose=arguments.verbose),
-    }
+    file_id = f"{time_stamp}_{question['question_id']}"
 
-    # One question given in the terminal.
-    if arguments.question != "":
-        answer_one_question(arguments.question, 1, tools, graph, turns, results_file_name, arguments)
-        return
+    search_trace = SearchTrace(f"phase3_stage4_answers_{results_file_name}", verbose=arguments.verbose)
+    trace_question = dict(question)
+    trace_question["question_id"] = file_id
+    text_path, json_path = search_trace.save_trace(trace_question, search_result, turn_choice, evidence_check)
 
-    # Otherwise: type questions one after another.
-    print("  Type a question and press Enter. An empty line or \"exit\" stops.")
-    question_number = 0
-    while True:
-        print()
-        question_text = input("Your question: ").strip()
-        if question_text == "" or question_text.lower() == "exit":
-            print("Stopped.")
-            break
+    answer_path = search_trace.run_folder / f"{file_id}_answer.json"
+    save_json_file(answer_path, {"question": question, "answer_result": answer_result, "evidence_check": evidence_check})
 
-        question_number = question_number + 1
-        answer_one_question(question_text, question_number, tools, graph, turns, results_file_name, arguments)
+    picture_path = config.GRAPH_RESULTS_FOLDER / f"answer_path_{results_file_name}_{file_id}.html"
+    answer_path_picture = AnswerPathPicture(verbose=arguments.verbose)
+    answer_path_picture.make_answer_picture(graph, search_result, turn_choice, answer_result, turns, picture_path)
+
+    print(f"Trace:   {config.show_path(text_path)} (and .json, and {answer_path.name})")
+    print(f"Picture: {config.show_path(picture_path)}")
+    print(f"  Mac:    open {config.show_path(picture_path)}")
+    print(f"  Ubuntu: xdg-open {config.show_path(picture_path)}")
+
 
 def get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check):
     """Return the checked notes for Part 3: reuse the saved ones if they still match, else run Part 2.
@@ -1483,7 +1516,7 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
         if arguments.part == "search":
             run_search_part(graph, turns, questions, results_file_name, arguments)
         else:
-            run_ask_part(groq_client, graph, turns, results_file_name, arguments)
+            run_ask_part(groq_client, graph, turns, questions, results_file_name, arguments)
         return
 
     # Part 4 or Part 5 alone, on the saved graph: no need to load notes or build the graph.
@@ -1958,7 +1991,7 @@ def parse_arguments():
         argparse.Namespace: source, part, conversation_index, turns, compare_with,
             link_weight_counts, half_life_days, old_note_factor, questions, fresh,
             show_pairs, verbose, and the search settings turn_choice, window,
-            max_opened_turns, no_link_weights, question, answer_model.
+            max_opened_turns, no_link_weights, question, question_index, answer_model.
 
     Example:
         python -m graph.test --source locomo --turns 40
@@ -2103,8 +2136,16 @@ def parse_arguments():
         "--question",
         type=str,
         default="",
-        help='Search one question you type, for example --question "What is Melanie\'s dog called?", '
-             "and print its trace (works with --source sample too).",
+        help='A question you type, for example --question "What is Melanie\'s dog called?". '
+             "With --part search: search only this question and print its trace. With --part ask: "
+             "answer this question. Not given: --part ask answers benchmark question --question-index.",
+    )
+    parser.add_argument(
+        "--question-index",
+        type=int,
+        default=0,
+        help="Only with --part ask and no --question: which benchmark question of the source to answer "
+             "(0 = the first). (Default: 0)",
     )
 
     parser.add_argument(
