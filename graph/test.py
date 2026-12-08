@@ -60,6 +60,11 @@ Three sources of data:
                                          turn numbers); saved and resumable.
                           --part ladder  does each search read the cue turns?
                                          (no model calls). --split dev or test.
+                          --part answer  reply test: the main model replies to
+                                         the new message from memory
+                                         (--reply-context), the judge says if
+                                         the reply uses the cue (2 calls per
+                                         sample; resumable, --runs runs).
 
 Which parts to run (--part):
     all       Part 1, then Part 2, then Part 3, then Part 4, then Part 5 (default)
@@ -142,6 +147,8 @@ from graph.locomo_plus_memory import LocomoPlusMemory
 from graph.meaning_search import MeaningSearch
 from graph.graph_rerank_search import GraphRerankSearch
 from graph.meaning_link_search import MeaningLinkSearch
+from graph.reply_tester import REPLY_CONTEXT_CHOICES
+from graph.reply_tester import ReplyTester
 from graph.graph_answerer import GraphAnswerer
 from graph.graph_search import GraphSearch
 from graph.graph_search import NOTE_SCORING_CHOICES
@@ -2778,6 +2785,152 @@ def run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, argument
     run_ladder_on_graphs(graphs_with_questions, len(ready_conversations), f"locomo_plus_{arguments.split}", arguments)
 
 
+def make_locomo_plus_reply_items(conversations, memory, cue_notes_by_id, arguments):
+    """Make (question, graph, turns) for each LoCoMo-Plus sample, one at a time, for the reply test.
+
+    A "generator" (see make_locomo_plus_graphs): each sample's graph is built
+    only when the reply test asks for it.
+
+    Args:
+        conversations (list of dict): The samples whose cue notes are made.
+        memory (LocomoPlusMemory): Builds each sample's notes.
+        cue_notes_by_id (dict): {sample id: cue notes}.
+        arguments (argparse.Namespace): The graph settings.
+
+    Yields:
+        tuple: (question, graph, turns) for one sample.
+    """
+    for graph, turns, questions in make_locomo_plus_graphs(conversations, memory, cue_notes_by_id, arguments):
+        for question in questions:
+            yield question, graph, turns
+
+
+def print_reply_summary(summaries, reply_context):
+    """Print the reply test result: "used" rate per run and on average, by stage and by type.
+
+    Args:
+        summaries (list of dict): One summary per run (from ReplyTester.summarize).
+        reply_context (str): Which memory the replying model got.
+
+    Returns:
+        None.
+    """
+    def average_of(values):
+        """Average of a list of numbers (0 if empty)."""
+        if len(values) == 0:
+            return 0.0
+        return sum(values) / len(values)
+
+    print()
+    print(f"  Result (memory given to the replying model: {reply_context})")
+    print(f"    {'Run':<8} {'Questions':>9} {'Found':>7} {'Opened':>7} {'Used':>7} {'Used if opened':>15} {'Used if not':>12}")
+    print(f"    {'-' * 8} {'-' * 9} {'-' * 7} {'-' * 7} {'-' * 7} {'-' * 15} {'-' * 12}")
+
+    for run_number, summary in enumerate(summaries, start=1):
+        opened_part = summary["used_when_opened"]
+        not_opened_part = summary["used_when_not_opened"]
+        print(
+            f"    {'run ' + str(run_number):<8} {summary['number_of_questions']:>9} {summary['found_rate'] * 100:>6.1f}% "
+            f"{summary['opened_rate'] * 100:>6.1f}% {summary['used_rate'] * 100:>6.1f}% "
+            f"{opened_part['used_rate'] * 100:>6.1f}% (n={opened_part['questions']:<3}) "
+            f"{not_opened_part['used_rate'] * 100:>5.1f}% (n={not_opened_part['questions']})"
+        )
+
+    used_rates = []
+    for summary in summaries:
+        used_rates.append(summary["used_rate"])
+    print(f"    Average 'used' over {len(summaries)} run(s): {average_of(used_rates) * 100:.1f}%")
+
+    # By relation (question) type, last run.
+    print()
+    print("  Used by question type (last run):")
+    for question_type, type_part in summaries[-1]["by_type"].items():
+        print(f"    {question_type:<14} {type_part['used_rate'] * 100:>6.1f}%  ({type_part['questions']} questions)")
+    print(f"  Unclear judge verdicts (last run): {summaries[-1]['unclear_verdicts']}")
+    print("  (Found = a picked note came from the cue; Opened = a cue turn was shown word for word;")
+    print("   Used = the judge says the reply uses the cue.)")
+
+
+def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_id, arguments):
+    """Reply test on LoCoMo-Plus: reply to each trigger from memory, judge whether the cue is used (2 calls per sample).
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        conversations (list of dict): The samples of the split.
+        memory (LocomoPlusMemory): Builds each sample's notes.
+        cue_notes_by_id (dict): {sample id: cue notes}.
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None. Everything is printed and saved.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (finished
+            samples are saved; rerun the same command to continue).
+    """
+    print_title("Stage 6b: reply test - does the reply use the old cue? (LoCoMo-Plus)")
+
+    ready_conversations = []
+    for conversation in conversations:
+        if conversation["conversation_id"] in cue_notes_by_id:
+            ready_conversations.append(conversation)
+    if len(ready_conversations) == 0:
+        print("  No samples with cue notes (run --part notes first).")
+        return
+
+    settings = {
+        "reply_context": arguments.reply_context,
+        "search": arguments.search,
+        "note_scoring": arguments.note_scoring,
+        "turn_choice": arguments.turn_choice,
+        "window": arguments.window,
+        "max_opened_turns": arguments.max_opened_turns,
+        "use_link_weights": not arguments.no_link_weights,
+        "answer_model": arguments.answer_model,
+        "embedding_model": config.EMBEDDING_MODEL_NAME,
+    }
+    print(
+        f"  Samples: {len(ready_conversations)} | runs: {arguments.runs} | memory: {settings['reply_context']} "
+        f"| search {settings['search']}, {settings['max_opened_turns']} opened, window {settings['window']} "
+        f"| reply model {settings['answer_model']} | judge {config.JUDGE_MODEL_NAME}"
+    )
+
+    # The file name carries the settings that change the result.
+    if settings["reply_context"] == "search":
+        settings_text = (
+            f"search-{settings['search']}_opened{settings['max_opened_turns']}_window{settings['window']}_"
+            f"{config.EMBEDDING_MODEL_NAME.split('/')[-1]}_{settings['answer_model']}"
+        )
+    else:
+        settings_text = f"{settings['reply_context']}_opened{settings['max_opened_turns']}_window{settings['window']}_{settings['answer_model']}"
+
+    reply_tester = ReplyTester(groq_client, settings, verbose=arguments.verbose)
+
+    summaries = []
+    for run_number in range(1, arguments.runs + 1):
+        results_path = config.GRAPH_RESULTS_FOLDER / f"replies_locomo_plus_{arguments.split}_{settings_text}_run{run_number}.json"
+        print()
+        print(f"  Run {run_number} of {arguments.runs} -> {config.show_path(results_path)}")
+
+        if arguments.fresh and results_path.exists():
+            results_path.unlink()
+            print("  (--fresh: the saved replies of this run were deleted)")
+
+        items = make_locomo_plus_reply_items(ready_conversations, memory, cue_notes_by_id, arguments)
+        records = reply_tester.run_all(items, results_path)
+        summary = reply_tester.summarize(records)
+        summaries.append(summary)
+        print(f"  Run {run_number}: used {summary['used_rate'] * 100:.1f}% of {summary['number_of_questions']} samples")
+
+    print_reply_summary(summaries, settings["reply_context"])
+
+    summary_path = config.GRAPH_RESULTS_FOLDER / f"replies_locomo_plus_{arguments.split}_{settings_text}_summary.json"
+    save_json_file(summary_path, {"settings": settings, "runs": summaries})
+    print()
+    print(f"  Saved: {config.show_path(summary_path)}")
+    groq_client.print_usage_summary()
+
+
 def run_locomo_plus(groq_client, arguments):
     """LoCoMo-Plus (Stage 5b): make the cue notes (--part notes) or run the ladder (--part ladder).
 
@@ -2796,9 +2949,9 @@ def run_locomo_plus(groq_client, arguments):
         AllKeysUsedUpError: If every Groq key is used up for today (cue notes made
             so far are saved; rerun the same command to continue).
     """
-    if arguments.part not in ["notes", "ladder"]:
-        print("With --source locomo_plus, use --part notes (cue notes, about 2 helper calls per sample) "
-              "or --part ladder (free).")
+    if arguments.part not in ["notes", "ladder", "answer"]:
+        print("With --source locomo_plus, use --part notes (cue notes, about 2 helper calls per sample), "
+              "--part ladder (free) or --part answer (reply test, 2 calls per sample).")
         return
 
     # Step 1: the samples.
@@ -2856,9 +3009,12 @@ def run_locomo_plus(groq_client, arguments):
         groq_client.print_usage_summary()
         return
 
-    # Step 3b: the ladder (no model calls).
+    # Step 3b: the ladder (no model calls), or step 3c: the reply test (2 calls per sample).
     cue_notes_by_id = memory.load_cue_notes(cue_notes_path)
-    run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments)
+    if arguments.part == "ladder":
+        run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments)
+    else:
+        run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_id, arguments)
 
 
 # ------------------------------------------------------------------
@@ -3042,6 +3198,15 @@ def parse_arguments():
         help=f"How notes are scored after PageRank: sum = add the node scores (first version); "
              f"skip_speakers = the speakers' nodes add nothing; lift = each node's score divided by its "
              f"usual score, so always-busy nodes stop winning. (Default: {config.SEARCH_NOTE_SCORING})",
+    )
+    parser.add_argument(
+        "--reply-context",
+        choices=REPLY_CONTEXT_CHOICES,
+        default="search",
+        help="Only with --source locomo_plus --part answer: what memory the replying model sees. "
+             "search = the memory search (--search, --max-opened-turns, --window); recent = only the "
+             "last turns of the chat (a plain chat model); evidence = the cue turns themselves (perfect "
+             "memory, the upper limit); none = no memory (the lower limit). (Default: search)",
     )
     parser.add_argument(
         "--embedding-model",

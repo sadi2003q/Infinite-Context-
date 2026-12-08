@@ -245,7 +245,23 @@ Rungs 12 to 14 merge the meaning search with a graph: 12 = the name graph re-ran
 meaning search's best notes; 13 = a short walk over notes linked by meaning; 14 = the same
 walk with shared-topic links too.
 
-Add `--skip-meaning` to run the ladder without rungs 8 to 14. The ladder table separates
+Add `--skip-meaning` to run the ladder without rungs 8 to 14.
+
+The reply test (Stage 6b, 2 Groq calls per sample): the main model replies to each new
+message from memory, and the judge says whether the reply uses the old cue:
+
+```bash
+python -m graph.test \
+    --source locomo_plus \
+    --part answer \
+    --search meaning \
+    --max-opened-turns 25 \
+    --window 0 \
+    --runs 1
+```
+
+`--reply-context recent` (last turns only), `evidence` (the cue itself: the upper limit) and
+`none` (no memory: the lower limit) give the reference rows. The ladder table separates
 "Opened" hits (the search pointed at the evidence turn) from "Window" hits (the evidence
 was read only because it sits next to an opened turn).
 

@@ -18,6 +18,7 @@ One file for one job:
     meaning_link_search.py    - Stage 5b merge design 2: walk over notes linked by meaning (class MeaningLinkSearch)
     locomo_plus_memory.py     - Stage 5b: LoCoMo-Plus memory = saved conv-42 notes moved + cue notes (class LocomoPlusMemory)
     answer_tester.py          - Stage 6: answer and judge every question, resumable (class AnswerTester)
+    reply_tester.py           - Stage 6b: reply to a new message from memory, judge if the old cue is used (class ReplyTester)
     graph_answerer.py         - Stage 4 try-out: search result -> context -> answer from the main model (class GraphAnswerer)
     answer_path_picture.py    - Stage 4: HTML picture of one answer's path through the graph (class AnswerPathPicture)
     test.py                   - runs the pipeline: notes -> new or old fact -> graph -> labels -> picture -> search -> ask -> ladder -> answer
