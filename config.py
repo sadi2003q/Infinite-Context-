@@ -354,6 +354,61 @@ GRAPH_TEST_LOCOMO_TURNS = 40
 # graph classes print what they are doing, so the terminal stays readable.
 GRAPH_PRINT_MAX_CHARACTERS = 400
 
+# Stage 4, searching the graph (graph/graph_search.py, graph/turn_scorer.py,
+# graph/search_trace.py). No model calls.
+#
+# Personalized PageRank: a walker moves along the links from the question's
+# nodes. At every step it walks on with this chance, or jumps back to a
+# starting node (chance 1 - damping). 0.85 is the usual value.
+SEARCH_PAGERANK_DAMPING = 0.85
+
+# True = heavier links pass on more score (weighted graph).
+# False = every link counts the same (the "unweighted graph" rung of Stage 5).
+SEARCH_USE_LINK_WEIGHTS = True
+
+# About how many tokens of notes the search keeps (best notes first).
+SEARCH_NOTES_TOKEN_BUDGET = 500
+
+# A node becomes a starting node when at least this share of its words is in
+# the question. 1.0 = every word ("support group" needs both "support" and
+# "group"); 0.5 = half of the words is enough.
+SEARCH_MINIMUM_MATCH_SHARE = 1.0
+
+# Common words that never make a node match ("what", "the", "did", ...).
+# They are compared after the simple word stemming, so "does" -> "doe" is listed too.
+SEARCH_STOP_WORDS = [
+    "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "for", "from",
+    "with", "by", "about", "as", "into", "after", "before", "during", "since", "than",
+    "what", "when", "where", "who", "whom", "whose", "which", "why", "how",
+    "is", "are", "was", "were", "be", "been", "being", "am",
+    "do", "doe", "did", "done", "have", "ha", "had", "has", "having",
+    "can", "could", "would", "should", "will", "shall", "may", "might", "must",
+    "i", "me", "my", "you", "your", "he", "him", "his", "she", "her", "it", "its",
+    "we", "us", "our", "they", "them", "their", "this", "that", "these", "those",
+    "there", "here", "some", "any", "all", "one", "ones", "much", "many", "more",
+    "most", "other", "kind", "type", "thing", "something", "anything",
+    "not", "no", "yes", "so", "if", "then", "also", "too", "very", "just", "ever",
+    "like", "likely", "get", "got", "go", "went", "s",
+    "hav", "dur", "doing", "going",
+]
+
+# How the raw turns are chosen after the notes are picked (graph/turn_scorer.py):
+#   "note_order"   - open the turns of the best notes, best note first
+#   "turn_scoring" - borrowed idea 1: score each turn by the share of its notes
+#                    that were picked x log(its number of notes); open the best
+SEARCH_TURN_CHOICE_MODE = "turn_scoring"
+
+# The most raw turns opened for one question (before the window is added).
+SEARCH_MAX_OPENED_TURNS = 5
+
+# Surrounding-turns window: how many turns before and after each opened turn
+# are read too. 0 = no window. The Stage 4 result compares the sizes below.
+SEARCH_WINDOW_SIZE = 0
+SEARCH_WINDOW_SIZES_TO_COMPARE = [0, 1, 2, 5]
+
+# How many of the best nodes are written in each trace file.
+SEARCH_TRACE_TOP_NODES = 10
+
 
 # ------------------------------------------------------------------
 # Stage 2 test: needle in a haystack (experiments/phase1_stage2_needle_test.py)

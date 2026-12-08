@@ -46,6 +46,10 @@ dependencies:
       # Downloads the benchmark files (with a progress bar).
       - requests>=2.31
 
+      # ---------------- Phase 3, Stage 4 ----------------
+      # Graph library: runs Personalized PageRank over the memory graph.
+      - networkx>=3.2
+
       # ---------------- Later phases ----------------
       # New libraries are added here when a stage needs them
-      # (for example rank_bm25, networkx, sentence-transformers).
+      # (for example rank_bm25, sentence-transformers).

@@ -1,5 +1,5 @@
 """
-Test script for the graph memory, Stages 1 to 3.
+Test script for the graph memory, Stages 1 to 4.
 
 The full pipeline, one part after the other:
     Part 1, note extraction (Stage 1): the chat goes in, NoteExtractor makes notes.
@@ -13,6 +13,11 @@ The full pipeline, one part after the other:
             (Melanie -> owns -> Max), and writes a file for the hand check.
     Part 5, picture (Stage 3): GraphPicture writes an Obsidian-style HTML page of
             the graph; open it in a browser (no model calls).
+    Part 6, graph search (Stage 4): GraphSearch finds each question's nodes,
+            runs Personalized PageRank and picks the best notes; TurnScorer
+            chooses the raw turns to open (borrowed idea 1) and adds the
+            surrounding-turns window; SearchTrace saves a trace per question.
+            Prints the evidence hit rate for every setting (no model calls).
 
 Three sources of data:
     --source sample       a small hand-written chat of 8 turns with 2 updates
@@ -38,6 +43,7 @@ Which parts to run (--part):
     labels    Part 4 only, on the saved graph (labels already made for the
               same notes are reused, so a rerun costs nothing)
     picture   Part 5 only, on the saved graph (with its labels, if made)
+    search    Part 6 only, on the saved graph (no model calls). Not part of "all".
 
 Run it from the project folder, for example:
 
@@ -53,6 +59,12 @@ Run it from the project folder, for example:
         --turns 40 \
         --part graph \
         --link-weight-counts turns
+
+    python -m graph.test \
+        --source locomo \
+        --conversation-index 1 \
+        --turns 0 \
+        --part search
 
 Everything is saved in results/graph/.
 """
@@ -72,6 +84,10 @@ from graph.graph_picture import GraphPicture
 from graph.note_extractor import NoteExtractor
 from graph.outdated_note_checker import OutdatedNoteChecker
 from graph.relation_labeler import RelationLabeler
+from graph.graph_search import GraphSearch
+from graph.search_trace import SearchTrace
+from graph.turn_scorer import TURN_CHOICE_MODES
+from graph.turn_scorer import TurnScorer
 from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
 
@@ -738,6 +754,409 @@ def run_picture_part(graph, picture_path, title, arguments):
     print(f"    Ubuntu: xdg-open {config.show_path(picture_path)}")
 
 
+# ------------------------------------------------------------------
+# Part 6: graph search (Stage 4, no model calls)
+# ------------------------------------------------------------------
+def find_speaker_names(turns):
+    """List the people who speak in the turns, in the order they first speak.
+
+    Args:
+        turns (list of dict): The chat turns (common format).
+
+    Returns:
+        list of str: The speakers, for example ["Caroline", "Melanie"].
+
+    Example:
+        find_speaker_names(make_sample_turns())  # -> ["Caroline", "Melanie"]
+    """
+    speaker_names = []
+    for turn in turns:
+        if turn["speaker"] not in speaker_names:
+            speaker_names.append(turn["speaker"])
+    return speaker_names
+
+
+def choose_search_questions(questions, turns, number_of_questions):
+    """Keep the questions the search can be scored on: evidence known, and inside the graph's turns.
+
+    Args:
+        questions (list of dict): The conversation's questions (common format).
+        turns (list of dict): The turns the graph was built from.
+        number_of_questions (int): The most questions to keep. 0 = all.
+
+    Returns:
+        tuple: (kept_questions, skipped_counts)
+            kept_questions (list of dict): the questions to search.
+            skipped_counts (dict): how many were left out and why.
+
+    Example:
+        kept_questions, skipped_counts = choose_search_questions(conversation["questions"], turns, 0)
+    """
+    # The turn numbers inside the graph.
+    graph_turn_numbers = []
+    for turn in turns:
+        graph_turn_numbers.append(turn["turn_number"])
+
+    kept_questions = []
+    skipped_counts = {"no_evidence": 0, "abstention": 0, "evidence_outside_graph": 0}
+
+    for question in questions:
+        # A question whose answer is not in the chat has nothing to find.
+        if question["is_abstention"]:
+            skipped_counts["abstention"] = skipped_counts["abstention"] + 1
+            continue
+
+        # No evidence turns = nothing to check the search against.
+        if len(question["evidence_turn_numbers"]) == 0:
+            skipped_counts["no_evidence"] = skipped_counts["no_evidence"] + 1
+            continue
+
+        # Evidence after the last turn of the graph (graph built with fewer --turns).
+        evidence_inside = True
+        for evidence_turn in question["evidence_turn_numbers"]:
+            if evidence_turn not in graph_turn_numbers:
+                evidence_inside = False
+        if not evidence_inside:
+            skipped_counts["evidence_outside_graph"] = skipped_counts["evidence_outside_graph"] + 1
+            continue
+
+        kept_questions.append(question)
+
+    if number_of_questions > 0:
+        kept_questions = kept_questions[:number_of_questions]
+
+    return kept_questions, skipped_counts
+
+
+def check_evidence(question, search_result, turn_choice):
+    """Did the search reach the evidence turns? (the Stage 4 measure)
+
+    Args:
+        question (dict): The question (needs evidence_turn_numbers).
+        search_result (dict): From GraphSearch.search.
+        turn_choice (dict): From TurnScorer.choose_turns.
+
+    Returns:
+        dict: With the keys
+            evidence_turns  - the question's evidence turns
+            note_turns_hit  - True if a picked note points to an evidence turn
+            any_hit         - True if at least one evidence turn was read
+            hit_share       - share of the evidence turns that were read (0 to 1)
+
+    Example:
+        check_evidence(question, search_result, turn_choice)
+        # -> {"evidence_turns": [12], "note_turns_hit": True, "any_hit": True, "hit_share": 1.0}
+    """
+    evidence_turns = question["evidence_turn_numbers"]
+
+    # The turns the picked notes point to.
+    note_turns = []
+    for picked_note in search_result["picked_notes"]:
+        note_turns.append(picked_note["turn_number"])
+
+    note_turns_hit = False
+    number_read = 0
+    for evidence_turn in evidence_turns:
+        if evidence_turn in note_turns:
+            note_turns_hit = True
+        if evidence_turn in turn_choice["read_turns"]:
+            number_read = number_read + 1
+
+    evidence_check = {
+        "evidence_turns": evidence_turns,
+        "note_turns_hit": note_turns_hit,
+        "any_hit": number_read > 0,
+        "hit_share": number_read / len(evidence_turns),
+    }
+    return evidence_check
+
+
+def make_turn_scorer(graph, turns, mode, window_size, arguments):
+    """Make one TurnScorer for one setting (mode and window).
+
+    Args:
+        graph (dict): The graph (for its notes).
+        turns (list of dict): The chat turns.
+        mode (str): "note_order" or "turn_scoring".
+        window_size (int): 0 or more.
+        arguments (argparse.Namespace): The terminal settings (max_opened_turns, verbose).
+
+    Returns:
+        TurnScorer: Ready to use.
+
+    Example:
+        turn_scorer = make_turn_scorer(graph, turns, "turn_scoring", 1, arguments)
+    """
+    return TurnScorer(
+        graph["notes"],
+        turns,
+        verbose=arguments.verbose,
+        mode=mode,
+        max_opened_turns=arguments.max_opened_turns,
+        window_size=window_size,
+    )
+
+
+def search_one_free_question(graph_search, graph, turns, speaker_names, arguments):
+    """Search one question typed in the terminal (--question) and print its trace.
+
+    Args:
+        graph_search (GraphSearch): Ready to use.
+        graph (dict): The graph.
+        turns (list of dict): The chat turns.
+        speaker_names (list of str): The speakers.
+        arguments (argparse.Namespace): The terminal settings (question, turn_choice, window).
+
+    Returns:
+        None. The trace is printed and saved in results/logs/phase3_stage4_free_questions/.
+
+    Example:
+        python -m graph.test --source sample --part search --question "What is Melanie's dog called?"
+    """
+    question = {
+        "question_id": "free_question",
+        "question_type": "typed in the terminal",
+        "question": arguments.question,
+        "answer": "",
+    }
+
+    search_result = graph_search.search(arguments.question, speaker_names)
+    turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
+    turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
+
+    search_trace = SearchTrace("phase3_stage4_free_questions", verbose=arguments.verbose)
+    text_path, json_path = search_trace.save_trace(question, search_result, turn_choice, None)
+
+    # Show the same text that was saved.
+    print()
+    with open(text_path, "r", encoding="utf-8") as file:
+        for line in file:
+            print(f"  {line.rstrip()}")
+    print(f"  Saved: {config.show_path(text_path)} (and .json)")
+
+
+def run_search_part(graph, turns, questions, results_file_name, arguments):
+    """Part 6: search the graph for every question and measure the evidence hit rate (Stage 4 result).
+
+    The PageRank search runs ONCE per question. Its picked notes are then given
+    to every turn-choosing setting (note_order and turn_scoring, each with
+    windows 0, 1, 2 and 5), so all settings are compared on exactly the same
+    search. Trace files are saved for the setting chosen with --turn-choice
+    and --window. No model calls are made.
+
+    Args:
+        graph (dict): The saved graph.
+        turns (list of dict): The turns the graph was built from.
+        questions (list of dict or None): The conversation's questions. None for
+            the sample chat (then only --question works).
+        results_file_name (str): Used in the run and result file names.
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None. The table is printed; results and traces are saved.
+
+    Example:
+        run_search_part(graph, turns, conversation["questions"], "locomo_conversation1_419turns", arguments)
+    """
+    print_title("Part 6: graph search (Personalized PageRank)")
+
+    speaker_names = find_speaker_names(turns)
+    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights)
+    print(
+        f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
+        f"| link weights: {'off' if arguments.no_link_weights else 'on'} "
+        f"| note budget: {config.SEARCH_NOTES_TOKEN_BUDGET} tokens | most turns opened: {arguments.max_opened_turns}"
+    )
+
+    # One typed question: print its trace and stop.
+    if arguments.question != "":
+        search_one_free_question(graph_search, graph, turns, speaker_names, arguments)
+        return
+
+    if questions is None:
+        print("  The sample chat has no benchmark questions. Add --question \"...\" to search it.")
+        return
+
+    # Step 1: the questions that can be scored.
+    kept_questions, skipped_counts = choose_search_questions(questions, turns, arguments.questions)
+    print(
+        f"  Questions: {len(kept_questions)} searched | left out: {skipped_counts['no_evidence']} without evidence, "
+        f"{skipped_counts['abstention']} abstention, {skipped_counts['evidence_outside_graph']} with evidence after the graph's last turn"
+    )
+    if len(kept_questions) == 0:
+        print("  Nothing to search. Build the graph with more turns (--turns 0 = every turn).")
+        return
+
+    # Step 2: every setting to compare (mode x window).
+    settings = []
+    for mode in TURN_CHOICE_MODES:
+        for window_size in config.SEARCH_WINDOW_SIZES_TO_COMPARE:
+            settings.append((mode, window_size))
+    if (arguments.turn_choice, arguments.window) not in settings:
+        settings.append((arguments.turn_choice, arguments.window))
+
+    turn_scorers = {}
+    for mode, window_size in settings:
+        turn_scorers[(mode, window_size)] = make_turn_scorer(graph, turns, mode, window_size, arguments)
+
+    # Trace files for the chosen setting only.
+    weights_text = "unweighted" if arguments.no_link_weights else "weighted"
+    run_name = f"phase3_stage4_{results_file_name}_{weights_text}_{arguments.turn_choice}_window{arguments.window}"
+    search_trace = SearchTrace(run_name, verbose=arguments.verbose)
+
+    # Step 3: search every question once; try every setting on the same picked notes.
+    rows_per_setting = {}
+    for setting in settings:
+        rows_per_setting[setting] = []
+
+    number_of_fallbacks = 0
+    for question in tqdm(kept_questions, desc="  Searching", unit="question"):
+        search_result = graph_search.search(question["question"], speaker_names)
+        if search_result["used_fallback"]:
+            number_of_fallbacks = number_of_fallbacks + 1
+
+        for setting in settings:
+            turn_choice = turn_scorers[setting].choose_turns(search_result["picked_notes"])
+            evidence_check = check_evidence(question, search_result, turn_choice)
+
+            rows_per_setting[setting].append({
+                "question_id": question["question_id"],
+                "question_type": question["question_type"],
+                "note_turns_hit": evidence_check["note_turns_hit"],
+                "any_hit": evidence_check["any_hit"],
+                "hit_share": evidence_check["hit_share"],
+                "opened_turns": len(turn_choice["opened_turns"]),
+                "read_turns": len(turn_choice["read_turns"]),
+                "read_tokens": turn_choice["read_tokens"],
+            })
+
+            if setting == (arguments.turn_choice, arguments.window):
+                search_trace.save_trace(question, search_result, turn_choice, evidence_check)
+
+    # Step 4: the comparison table (the Stage 4 result).
+    print()
+    print(f"  No node matched the question (fallback to the speakers): {number_of_fallbacks} of {len(kept_questions)}")
+    print()
+    print(f"    {'Turn choice':<13} {'Window':>6} {'Note hit':>9} {'Read hit':>9} {'Share':>7} {'Opened':>7} {'Read':>6} {'Tokens':>7}")
+    print(f"    {'-' * 13} {'-' * 6} {'-' * 9} {'-' * 9} {'-' * 7} {'-' * 7} {'-' * 6} {'-' * 7}")
+
+    table_rows = []
+    for setting in settings:
+        mode, window_size = setting
+        averages = average_search_rows(rows_per_setting[setting])
+        averages["turn_choice"] = mode
+        averages["window"] = window_size
+        table_rows.append(averages)
+
+        chosen_mark = ""
+        if setting == (arguments.turn_choice, arguments.window):
+            chosen_mark = "  <- traces"
+        print(
+            f"    {mode:<13} {window_size:>6} {averages['note_hit_rate'] * 100:>8.1f}% {averages['read_hit_rate'] * 100:>8.1f}% "
+            f"{averages['average_hit_share'] * 100:>6.1f}% {averages['average_opened_turns']:>7.1f} "
+            f"{averages['average_read_turns']:>6.1f} {averages['average_read_tokens']:>7.0f}{chosen_mark}"
+        )
+
+    print()
+    print("    Note hit  = a picked note points to an evidence turn")
+    print("    Read hit  = at least one evidence turn was read;  Share = share of evidence turns read")
+    print("    Opened / Read / Tokens = average turns opened, turns read with the window, and their size")
+
+    # Step 5: the chosen setting, by question type.
+    print_search_by_type(rows_per_setting[(arguments.turn_choice, arguments.window)], arguments)
+
+    # Step 6: save everything.
+    results_path = config.GRAPH_RESULTS_FOLDER / f"search_{results_file_name}_{weights_text}.json"
+    save_json_file(results_path, {
+        "settings": {
+            "link_weights": not arguments.no_link_weights,
+            "damping": config.SEARCH_PAGERANK_DAMPING,
+            "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
+            "minimum_match_share": config.SEARCH_MINIMUM_MATCH_SHARE,
+            "max_opened_turns": arguments.max_opened_turns,
+        },
+        "number_of_questions": len(kept_questions),
+        "skipped_counts": skipped_counts,
+        "number_of_fallbacks": number_of_fallbacks,
+        "table": table_rows,
+    })
+    print()
+    print(f"  Saved: {config.show_path(results_path)}")
+    print(f"  Traces: {config.show_path(search_trace.run_folder)}/")
+
+
+def average_search_rows(rows):
+    """Average the per-question search results of one setting.
+
+    Args:
+        rows (list of dict): One row per question (see run_search_part). Not empty.
+
+    Returns:
+        dict: note_hit_rate, read_hit_rate, average_hit_share, average_opened_turns,
+            average_read_turns, average_read_tokens, number_of_questions.
+
+    Example:
+        average_search_rows(rows)["read_hit_rate"]  # -> 0.62
+    """
+    totals = {
+        "note_turns_hit": 0.0,
+        "any_hit": 0.0,
+        "hit_share": 0.0,
+        "opened_turns": 0.0,
+        "read_turns": 0.0,
+        "read_tokens": 0.0,
+    }
+    for row in rows:
+        for key in totals:
+            totals[key] = totals[key] + float(row[key])
+
+    number_of_rows = len(rows)
+    averages = {
+        "number_of_questions": number_of_rows,
+        "note_hit_rate": totals["note_turns_hit"] / number_of_rows,
+        "read_hit_rate": totals["any_hit"] / number_of_rows,
+        "average_hit_share": totals["hit_share"] / number_of_rows,
+        "average_opened_turns": totals["opened_turns"] / number_of_rows,
+        "average_read_turns": totals["read_turns"] / number_of_rows,
+        "average_read_tokens": totals["read_tokens"] / number_of_rows,
+    }
+    return averages
+
+
+def print_search_by_type(rows, arguments):
+    """Print the chosen setting's hit rates for each question type.
+
+    Args:
+        rows (list of dict): One row per question for the chosen setting.
+        arguments (argparse.Namespace): The terminal settings (turn_choice, window).
+
+    Returns:
+        None.
+
+    Example:
+        print_search_by_type(rows_per_setting[("turn_scoring", 0)], arguments)
+    """
+    # Group the rows by question type.
+    rows_by_type = {}
+    for row in rows:
+        question_type = str(row["question_type"])
+        if question_type not in rows_by_type:
+            rows_by_type[question_type] = []
+        rows_by_type[question_type].append(row)
+
+    print()
+    print(f"  By question type ({arguments.turn_choice}, window {arguments.window}):")
+    print(f"    {'Type':<28} {'Questions':>9} {'Note hit':>9} {'Read hit':>9} {'Share':>7}")
+    print(f"    {'-' * 28} {'-' * 9} {'-' * 9} {'-' * 9} {'-' * 7}")
+    for question_type in sorted(rows_by_type):
+        averages = average_search_rows(rows_by_type[question_type])
+        print(
+            f"    {shorten(question_type, 28):<28} {averages['number_of_questions']:>9} "
+            f"{averages['note_hit_rate'] * 100:>8.1f}% {averages['read_hit_rate'] * 100:>8.1f}% "
+            f"{averages['average_hit_share'] * 100:>6.1f}%"
+        )
+
+
 def get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check):
     """Return the checked notes for Part 3: reuse the saved ones if they still match, else run Part 2.
 
@@ -806,7 +1225,7 @@ def get_notes(groq_client, turns, notes_path, arguments, start_fresh):
     return notes
 
 
-def run_pipeline(groq_client, turns, notes_file_name, results_file_name, arguments, start_fresh_notes, expected_replacements):
+def run_pipeline(groq_client, turns, notes_file_name, results_file_name, arguments, start_fresh_notes, expected_replacements, questions=None):
     """Run the chosen parts of the pipeline: notes -> new or old fact -> graph.
 
     Args:
@@ -818,6 +1237,8 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
         arguments (argparse.Namespace): The terminal settings.
         start_fresh_notes (bool): True = make every note again in Part 1.
         expected_replacements (list of tuple or None): Sample chat only.
+        questions (list of dict or None): The conversation's questions, used only
+            by Part 6 (search). Default: None (sample chat).
 
     Returns:
         None. Everything is printed and saved in results/graph/.
@@ -840,6 +1261,17 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
     check_path = config.GRAPH_RESULTS_FOLDER / f"label_check_{results_file_name}_{arguments.compare_with}.csv"
     picture_path = config.GRAPH_RESULTS_FOLDER / f"picture_{results_file_name}_{arguments.compare_with}.html"
     picture_title = f"Graph: {results_file_name} ({arguments.compare_with})"
+
+    # Part 6 (search) works only on a saved graph, and makes no model calls.
+    if arguments.part == "search":
+        if not graph_path.exists():
+            print(f"No saved graph at {config.show_path(graph_path)}.")
+            print("Build it first with the same --source, --conversation-index and --turns, and --part graph.")
+            return
+        graph = GraphBuilder(verbose=arguments.verbose).load_graph(graph_path)
+        print(f"Using the saved graph from {config.show_path(graph_path)}")
+        run_search_part(graph, turns, questions, results_file_name, arguments)
+        return
 
     # Part 4 or Part 5 alone, on the saved graph: no need to load notes or build the graph.
     if arguments.part in ["labels", "picture"] and graph_path.exists():
@@ -967,6 +1399,7 @@ def run_locomo(groq_client, arguments):
         arguments,
         arguments.fresh,
         None,
+        conversation["questions"],
     )
 
 
@@ -1033,6 +1466,7 @@ def run_longmemeval_conversation(groq_client, arguments):
         arguments,
         arguments.fresh,
         None,
+        conversation["questions"],
     )
 
 
@@ -1310,7 +1744,8 @@ def parse_arguments():
     Returns:
         argparse.Namespace: source, part, conversation_index, turns, compare_with,
             link_weight_counts, half_life_days, old_note_factor, questions, fresh,
-            show_pairs, verbose.
+            show_pairs, verbose, and the search settings turn_choice, window,
+            max_opened_turns, no_link_weights, question.
 
     Example:
         python -m graph.test --source locomo --turns 40
@@ -1329,12 +1764,13 @@ def parse_arguments():
     )
     parser.add_argument(
         "--part",
-        choices=["all", "notes", "outdated", "graph", "labels", "picture"],
+        choices=["all", "notes", "outdated", "graph", "labels", "picture", "search"],
         default="all",
         help="all = notes, then new or old fact, then graph, then labels, then picture; notes = "
              "Part 1 only; outdated = Part 2 only (on the saved notes); graph = Part 3 only (on the "
              "saved checked notes, no model calls); labels = Part 4 only (on the saved graph); "
-             "picture = Part 5 only (HTML page of the saved graph, no model calls). Not used with "
+             "picture = Part 5 only (HTML page of the saved graph, no model calls); search = Part 6 only "
+             "(Stage 4 graph search on the saved graph, no model calls). Not used with "
              "--source longmemeval. (Default: all)",
     )
 
@@ -1402,7 +1838,8 @@ def parse_arguments():
         "--questions",
         type=int,
         default=config.OUTDATED_TEST_DEFAULT_QUESTIONS,
-        help=f"How many knowledge-update questions to use (only with --source longmemeval). "
+        help=f"How many questions to use: knowledge-update questions with --source longmemeval, "
+             f"or questions searched with --part search. "
              f"0 = all. (Default: {config.OUTDATED_TEST_DEFAULT_QUESTIONS})",
     )
     parser.add_argument(
@@ -1416,6 +1853,44 @@ def parse_arguments():
         action="store_true",
         help="Only with --source longmemeval: under each question, print each OLD note and the "
              "note that replaced it.",
+    )
+
+    # Stage 4 settings (search, --part search).
+    parser.add_argument(
+        "--turn-choice",
+        choices=TURN_CHOICE_MODES,
+        default=config.SEARCH_TURN_CHOICE_MODE,
+        help=f"How raw turns are opened after the search: note_order = the turns of the best notes; "
+             f"turn_scoring = borrowed idea 1 (share of the turn's notes picked x log of its note "
+             f"count). Every mode is compared in the table; this one gets the trace files. "
+             f"(Default: {config.SEARCH_TURN_CHOICE_MODE})",
+    )
+    parser.add_argument(
+        "--window",
+        type=int,
+        default=config.SEARCH_WINDOW_SIZE,
+        help=f"Surrounding-turns window for the trace files: turns read before and after each opened "
+             f"turn. Windows {config.SEARCH_WINDOW_SIZES_TO_COMPARE} are always compared in the table. "
+             f"(Default: {config.SEARCH_WINDOW_SIZE})",
+    )
+    parser.add_argument(
+        "--max-opened-turns",
+        type=int,
+        default=config.SEARCH_MAX_OPENED_TURNS,
+        help=f"The most raw turns opened per question, before the window. "
+             f"(Default: {config.SEARCH_MAX_OPENED_TURNS})",
+    )
+    parser.add_argument(
+        "--no-link-weights",
+        action="store_true",
+        help="Search with every link counting the same (the unweighted graph, for comparison).",
+    )
+    parser.add_argument(
+        "--question",
+        type=str,
+        default="",
+        help='Search one question you type, for example --question "What is Melanie\'s dog called?", '
+             "and print its trace (works with --source sample too).",
     )
 
     # General.

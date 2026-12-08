@@ -1,0 +1,569 @@
+"""
+Phase 3, Stage 4: searching the graph with Personalized PageRank.
+
+No model calls are made here, so a search is free and fast.
+
+How one search works, step by step:
+
+    1. Starting nodes. The question's words are compared with the names of the
+       graph's nodes, in plain code (no model). A node whose words are all in
+       the question becomes a starting node.
+         Question: "What is the name of Melanie's dog?"
+         Starting nodes: "melanie", "dog"
+       When no node matches, the search starts from the speakers' nodes
+       (the "root" of the conversation), or from the most connected node.
+
+    2. Personalized PageRank. Imagine a walker that starts on a starting node
+       and moves along the links again and again. A heavier link is chosen more
+       often. At every step the walker may also jump back to a starting node
+       (with chance 1 - damping). After many steps, the share of time spent on
+       each node is that node's score. Nodes close to the question, through
+       strong links, get high scores.
+         Example: "melanie" and "dog" start; "max" is linked strongly to both,
+         so "max" gets a high score even though the question never says "Max".
+
+    3. Note ranking. Every note gets the sum of the scores of the nodes it
+       mentions. Notes are kept from the best down, until the note budget
+       (about config.SEARCH_NOTES_TOKEN_BUDGET tokens) is full.
+         Example: "Melanie adopted a puppy named Max." mentions melanie and max,
+         both high, so it comes first.
+
+What happens next (choosing which raw turns to open, borrowed idea 1, and the
+surrounding-turns window) is done by turn_scorer.py.
+
+How to use it:
+
+    from graph.graph_search import GraphSearch
+
+    graph_search = GraphSearch(graph, verbose=True)
+    search_result = graph_search.search("What is the name of Melanie's dog?",
+                                        speaker_names=["Caroline", "Melanie"])
+    for picked_note in search_result["picked_notes"]:
+        print(picked_note["score"], picked_note["text"])
+
+Public functions (call these from other files):
+    search(question_text, speaker_names)
+
+Private functions (start with "_"): small steps used inside the class. They can
+still be called directly from graph/test.py to test one step at a time.
+
+With verbose=True, every function prints what it received and what it returned.
+"""
+
+import re
+
+import networkx
+from tqdm import tqdm
+
+import config
+
+
+class GraphSearch:
+    """Finds the notes that best answer a question, by Personalized PageRank over the graph.
+
+    The graph is the dictionary made by GraphBuilder (graph_builder.py). It is
+    turned into a networkx graph once, when the class is made, and reused for
+    every question.
+
+    Attributes:
+        graph (dict): The graph from GraphBuilder (nodes, links, notes).
+        verbose (bool): If True, every function prints what it received and returned.
+        damping (float): Chance that the walker keeps walking at each step
+            (1 - damping = chance it jumps back to a starting node).
+        use_link_weights (bool): True = heavier links pass on more score.
+            False = every link counts the same (the "unweighted graph" rung of
+            the Stage 5 comparison).
+        notes_token_budget (int): About how many tokens of notes are kept.
+        minimum_match_share (float): Share of a node's words that must be in the
+            question for the node to become a starting node (1.0 = all words).
+        networkx_graph (networkx.Graph): The same graph, in networkx form.
+        node_word_lists (dict): For each node key, its cleaned words.
+        notes_by_id (dict): Every note of the graph, by note id.
+
+    Example:
+        graph_search = GraphSearch(graph)
+        search_result = graph_search.search("Where did Caroline move from?", ["Caroline", "Melanie"])
+    """
+
+    def __init__(
+        self,
+        graph,
+        verbose=False,
+        damping=config.SEARCH_PAGERANK_DAMPING,
+        use_link_weights=config.SEARCH_USE_LINK_WEIGHTS,
+        notes_token_budget=config.SEARCH_NOTES_TOKEN_BUDGET,
+        minimum_match_share=config.SEARCH_MINIMUM_MATCH_SHARE,
+    ):
+        """Get the search ready: build the networkx graph and clean every node name once.
+
+        Args:
+            graph (dict): The graph from GraphBuilder.build_graph (or load_graph).
+                Needs the keys "nodes", "links" and "notes".
+            verbose (bool): If True, every function prints what it received and
+                what it returned. Default: False.
+            damping (float): Chance of walking on at each step, between 0 and 1
+                (not 0 and not 1). Default: config.SEARCH_PAGERANK_DAMPING (0.85).
+            use_link_weights (bool): True = use the link weights; False = all links
+                equal. Default: config.SEARCH_USE_LINK_WEIGHTS (True).
+            notes_token_budget (int): About how many tokens of notes to keep, more
+                than 0. Default: config.SEARCH_NOTES_TOKEN_BUDGET.
+            minimum_match_share (float): From more than 0 up to 1. Default:
+                config.SEARCH_MINIMUM_MATCH_SHARE (1.0 = every word of the node
+                name must be in the question).
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If damping, notes_token_budget or minimum_match_share is
+                outside its allowed range.
+
+        Example:
+            graph_search = GraphSearch(graph, verbose=True, use_link_weights=False)
+        """
+        if damping <= 0 or damping >= 1:
+            raise ValueError(f"damping must be between 0 and 1 (not equal to either), not {damping}")
+        if notes_token_budget <= 0:
+            raise ValueError(f"notes_token_budget must be more than 0, not {notes_token_budget}")
+        if minimum_match_share <= 0 or minimum_match_share > 1:
+            raise ValueError(f"minimum_match_share must be more than 0 and at most 1, not {minimum_match_share}")
+
+        self.graph = graph
+        self.verbose = verbose
+        self.damping = damping
+        self.use_link_weights = use_link_weights
+        self.notes_token_budget = notes_token_budget
+        self.minimum_match_share = minimum_match_share
+
+        # Every note, by its id, so a node's note ids lead straight to the notes.
+        self.notes_by_id = {}
+        for note in graph["notes"]:
+            self.notes_by_id[note["note_id"]] = note
+
+        # The cleaned words of every node name, made once and reused for every question.
+        self.node_word_lists = {}
+        for node_key in graph["nodes"]:
+            self.node_word_lists[node_key] = self._clean_words(node_key)
+
+        # The networkx form of the graph, made once.
+        self.networkx_graph = self._build_networkx_graph()
+
+    # ==================================================================
+    # PUBLIC FUNCTIONS
+    # ==================================================================
+    def search(self, question_text, speaker_names=None):
+        """Search the graph for one question: starting nodes -> PageRank -> best notes.
+
+        Steps (each one is a private function below):
+            1. _find_start_nodes      - question words -> starting nodes
+               _fallback_start_nodes  - only when nothing matched
+            2. _run_pagerank          - a score for every node
+            3. _score_notes           - a score for every note
+            4. _pick_notes_within_budget - the best notes, until the budget is full
+
+        Args:
+            question_text (str): The question, for example "What is Melanie's dog called?".
+            speaker_names (list of str or None): The people talking in the
+                conversation, used only when no node matches the question.
+                None = no speakers known.
+
+        Returns:
+            dict: With the keys
+                question         - the question text
+                start_nodes      - {node key: starting weight}
+                used_fallback    - True if no node matched the question
+                top_nodes        - [(node key, score), ...] the best nodes,
+                                   config.SEARCH_TRACE_TOP_NODES of them
+                picked_notes     - the kept notes, best first; each is a copy of
+                                   the note with an added "score" and "rank"
+                picked_tokens    - about how many tokens the kept notes take
+
+        Example:
+            search_result = graph_search.search("What is Melanie's dog called?", ["Caroline", "Melanie"])
+            # search_result["start_nodes"]           -> {"melanie": 1.0, "dog": 1.0}
+            # search_result["picked_notes"][0]["text"] -> "Melanie adopted a puppy named Max."
+        """
+        self._print("search", f"received question: {question_text}")
+
+        # Step 1: where the walk starts.
+        start_nodes = self._find_start_nodes(question_text)
+        used_fallback = False
+        if len(start_nodes) == 0:
+            start_nodes = self._fallback_start_nodes(speaker_names)
+            used_fallback = True
+
+        # Step 2: a score for every node.
+        node_scores = self._run_pagerank(start_nodes)
+
+        # Step 3: a score for every note.
+        scored_notes = self._score_notes(node_scores)
+
+        # Step 4: keep the best notes until the budget is full.
+        picked_notes, picked_tokens = self._pick_notes_within_budget(scored_notes)
+
+        # The best nodes, for the trace file.
+        sorted_node_keys = sorted(node_scores, key=lambda node_key: node_scores[node_key], reverse=True)
+        top_nodes = []
+        for node_key in sorted_node_keys[:config.SEARCH_TRACE_TOP_NODES]:
+            top_nodes.append((node_key, node_scores[node_key]))
+
+        search_result = {
+            "question": question_text,
+            "start_nodes": start_nodes,
+            "used_fallback": used_fallback,
+            "top_nodes": top_nodes,
+            "picked_notes": picked_notes,
+            "picked_tokens": picked_tokens,
+        }
+        self._print("search", f"returned {len(picked_notes)} notes (about {picked_tokens} tokens)")
+        return search_result
+
+    # ==================================================================
+    # PRIVATE FUNCTIONS (small steps used inside the class)
+    # ==================================================================
+    def _build_networkx_graph(self):
+        """Turn the graph dictionary into a networkx graph (nodes and weighted links).
+
+        Every node is added, even nodes without links, so every note can get a score.
+
+        Args:
+            None. Uses self.graph and self.use_link_weights.
+
+        Returns:
+            networkx.Graph: One node per node key; one edge per link, with the
+                attribute "weight" (the link weight, or 1.0 when link weights
+                are switched off).
+
+        Example:
+            networkx_graph = self._build_networkx_graph()
+            # networkx_graph["max"]["melanie"]["weight"] -> 1.95
+        """
+        networkx_graph = networkx.Graph()
+
+        # Every node, linked or not.
+        for node_key in self.graph["nodes"]:
+            networkx_graph.add_node(node_key)
+
+        # Every link, with its weight (or 1.0 for the unweighted version).
+        for link in self.graph["links"]:
+            link_weight = 1.0
+            if self.use_link_weights:
+                link_weight = link["weight"]
+
+            # A link with no weight left (fully faded) cannot pass on any score.
+            if link_weight <= 0:
+                continue
+
+            networkx_graph.add_edge(link["node_a"], link["node_b"], weight=link_weight)
+
+        self._print(
+            "_build_networkx_graph",
+            f"{networkx_graph.number_of_nodes()} nodes, {networkx_graph.number_of_edges()} links "
+            f"(link weights {'on' if self.use_link_weights else 'off'})",
+        )
+        return networkx_graph
+
+    def _clean_words(self, text):
+        """Split a text into simple, comparable words: small letters, no stop words, simple word stems.
+
+        The same cleaning is used for the question and for the node names, so
+        "Melanie's dogs" and "melanie dog" give the same words.
+
+        Args:
+            text (str): Any text, for example a question or a node name.
+
+        Returns:
+            list of str: The cleaned words, in order, without repeats.
+
+        Example:
+            self._clean_words("What did Melanie's kids paint?")
+            # -> ["melanie", "kid", "paint"]
+        """
+        # Small letters; keep only letters, digits and apostrophes.
+        small_text = str(text).lower()
+        raw_words = re.findall(r"[a-z0-9']+", small_text)
+
+        cleaned_words = []
+        for raw_word in raw_words:
+            word_stem = self._simple_stem(raw_word)
+
+            # Skip empty words, stop words ("what", "the", ...) and repeats.
+            if word_stem == "":
+                continue
+            if word_stem in config.SEARCH_STOP_WORDS:
+                continue
+            if word_stem in cleaned_words:
+                continue
+
+            cleaned_words.append(word_stem)
+
+        return cleaned_words
+
+    def _simple_stem(self, word):
+        """Cut common endings so different forms of a word match ("dogs" -> "dog").
+
+        This is a deliberately simple rule list (no library), so it is easy to
+        read and change. It is not perfect ("running" -> "runn"), but the same
+        rule is used on both sides, so a word still matches itself.
+
+        Args:
+            word (str): One word in small letters.
+
+        Returns:
+            str: The shorter form of the word.
+
+        Example:
+            self._simple_stem("melanie's")  # -> "melanie"
+            self._simple_stem("classes")    # -> "class"
+            self._simple_stem("painting")   # -> "paint"
+        """
+        # Owner form: "melanie's" -> "melanie".
+        if word.endswith("'s"):
+            word = word[:-2]
+        word = word.replace("'", "")
+
+        # Short words stay as they are ("is", "bus").
+        if len(word) <= 3:
+            return word
+
+        # Plurals.
+        if word.endswith("ies") and len(word) > 4:
+            return word[:-3] + "y"
+        if word.endswith("sses") or word.endswith("shes") or word.endswith("ches") or word.endswith("xes"):
+            return word[:-2]
+        if word.endswith("s") and not word.endswith("ss"):
+            return word[:-1]
+
+        # Verb endings.
+        if word.endswith("ing") and len(word) > 5:
+            return word[:-3]
+        if word.endswith("ed") and len(word) > 4:
+            return word[:-2]
+
+        return word
+
+    def _find_start_nodes(self, question_text):
+        """Find the nodes the question talks about, by comparing words (no model).
+
+        A node matches when at least minimum_match_share of its words are in the
+        question. Its starting weight is that share (1.0 = every word matched).
+
+        Args:
+            question_text (str): The question.
+
+        Returns:
+            dict: {node key: starting weight}. Empty if no node matched.
+
+        Example:
+            self._find_start_nodes("When did Caroline go to the LGBTQ support group?")
+            # -> {"caroline": 1.0, "lgbtq support group": 1.0, "support group": 1.0}
+        """
+        question_words = self._clean_words(question_text)
+
+        start_nodes = {}
+        for node_key in self.node_word_lists:
+            node_words = self.node_word_lists[node_key]
+
+            # A node made only of stop words ("it", "the one") cannot match.
+            if len(node_words) == 0:
+                continue
+
+            # Share of the node's words found in the question.
+            number_found = 0
+            for node_word in node_words:
+                if node_word in question_words:
+                    number_found = number_found + 1
+            match_share = number_found / len(node_words)
+
+            if match_share >= self.minimum_match_share:
+                start_nodes[node_key] = round(match_share, 4)
+
+        self._print("_find_start_nodes", f"question words {question_words} -> start nodes {start_nodes}")
+        return start_nodes
+
+    def _fallback_start_nodes(self, speaker_names):
+        """Choose starting nodes when no node matched the question: the speakers, else the most connected node.
+
+        The speakers are the "root" of a conversation: almost everything links
+        back to them.
+
+        Args:
+            speaker_names (list of str or None): The people in the conversation.
+
+        Returns:
+            dict: {node key: 1.0}. Empty only if the graph has no nodes at all.
+
+        Example:
+            self._fallback_start_nodes(["Caroline", "Melanie"])
+            # -> {"caroline": 1.0, "melanie": 1.0}
+        """
+        start_nodes = {}
+
+        # First choice: the speakers' own nodes.
+        if speaker_names is not None:
+            for speaker_name in speaker_names:
+                node_key = " ".join(str(speaker_name).split()).lower()
+                if node_key in self.graph["nodes"]:
+                    start_nodes[node_key] = 1.0
+
+        # Second choice: the node with the most links.
+        if len(start_nodes) == 0 and self.networkx_graph.number_of_nodes() > 0:
+            most_connected_key = None
+            most_links = -1
+            for node_key in self.networkx_graph.nodes:
+                number_of_links = self.networkx_graph.degree(node_key)
+                if number_of_links > most_links:
+                    most_links = number_of_links
+                    most_connected_key = node_key
+            start_nodes[most_connected_key] = 1.0
+
+        self._print("_fallback_start_nodes", f"no node matched; starting from {start_nodes}")
+        return start_nodes
+
+    def _run_pagerank(self, start_nodes):
+        """Spread score from the starting nodes along the links (Personalized PageRank).
+
+        Args:
+            start_nodes (dict): {node key: starting weight}, from
+                _find_start_nodes or _fallback_start_nodes.
+
+        Returns:
+            dict: {node key: score} for every node. The scores add up to 1.
+                Empty if the graph has no nodes.
+
+        Example:
+            node_scores = self._run_pagerank({"melanie": 1.0, "dog": 1.0})
+            # node_scores["max"] -> 0.08 (high: strongly linked to both)
+        """
+        if self.networkx_graph.number_of_nodes() == 0 or len(start_nodes) == 0:
+            self._print("_run_pagerank", "nothing to rank (no nodes or no starting nodes)")
+            return {}
+
+        # Where the walker jumps back to: only the starting nodes, by their weights.
+        jump_back_weights = {}
+        for node_key in self.networkx_graph.nodes:
+            jump_back_weights[node_key] = start_nodes.get(node_key, 0.0)
+
+        node_scores = networkx.pagerank(
+            self.networkx_graph,
+            alpha=self.damping,
+            personalization=jump_back_weights,
+            weight="weight",
+        )
+
+        # Show the five best nodes when verbose.
+        sorted_node_keys = sorted(node_scores, key=lambda node_key: node_scores[node_key], reverse=True)
+        best_texts = []
+        for node_key in sorted_node_keys[:5]:
+            best_texts.append(f"{node_key} ({node_scores[node_key]:.3f})")
+        self._print("_run_pagerank", f"best nodes: {', '.join(best_texts)}")
+        return node_scores
+
+    def _score_notes(self, node_scores):
+        """Give every note the sum of the scores of the nodes it mentions, best first.
+
+        Args:
+            node_scores (dict): {node key: score} from _run_pagerank.
+
+        Returns:
+            list of dict: Every note with a score above 0, best first. Each is a
+                copy of the note with an added "score" key.
+
+        Example:
+            scored_notes = self._score_notes(node_scores)
+            # scored_notes[0]["score"] -> 0.21
+        """
+        scored_notes = []
+        for note in self.graph["notes"]:
+
+            # Add up the scores of this note's nodes (each node once).
+            note_score = 0.0
+            counted_node_keys = []
+            for mention in note["mentions"]:
+                node_key = " ".join(str(mention).split()).lower()
+                if node_key in counted_node_keys:
+                    continue
+                counted_node_keys.append(node_key)
+                note_score = note_score + node_scores.get(node_key, 0.0)
+
+            if note_score <= 0:
+                continue
+
+            scored_note = dict(note)
+            scored_note["score"] = note_score
+            scored_notes.append(scored_note)
+
+        # Best first. Equal scores: the newer turn first.
+        scored_notes.sort(key=lambda scored_note: (scored_note["score"], scored_note["turn_number"]), reverse=True)
+
+        self._print("_score_notes", f"{len(scored_notes)} notes have a score above 0")
+        return scored_notes
+
+    def _pick_notes_within_budget(self, scored_notes):
+        """Keep the best notes, one by one, until the note budget is full.
+
+        Args:
+            scored_notes (list of dict): From _score_notes, best first.
+
+        Returns:
+            tuple: (picked_notes, picked_tokens)
+                picked_notes (list of dict): the kept notes, best first, each with
+                    an added "rank" (1 = best).
+                picked_tokens (int): about how many tokens they take.
+
+        Example:
+            picked_notes, picked_tokens = self._pick_notes_within_budget(scored_notes)
+            # len(picked_notes) -> 18, picked_tokens -> 492
+        """
+        picked_notes = []
+        picked_tokens = 0
+
+        for scored_note in scored_notes:
+            note_tokens = self._estimate_tokens(scored_note["text"])
+
+            # Stop when the next note does not fit any more.
+            if picked_tokens + note_tokens > self.notes_token_budget:
+                break
+
+            picked_note = dict(scored_note)
+            picked_note["rank"] = len(picked_notes) + 1
+            picked_notes.append(picked_note)
+            picked_tokens = picked_tokens + note_tokens
+
+        self._print("_pick_notes_within_budget", f"kept {len(picked_notes)} of {len(scored_notes)} notes ({picked_tokens} tokens)")
+        return picked_notes, picked_tokens
+
+    def _estimate_tokens(self, text):
+        """Estimate how many tokens a text takes: about 4 characters per token, plus 1.
+
+        Args:
+            text (str): Any text.
+
+        Returns:
+            int: The estimate (at least 1).
+
+        Example:
+            self._estimate_tokens("Melanie adopted a puppy named Max.")  # -> 9
+        """
+        return len(str(text)) // 4 + 1
+
+    def _print(self, function_name, message):
+        """Print one line saying which function is speaking, only when verbose is on.
+
+        Args:
+            function_name (str): The function's name, shown in square brackets.
+            message (str): What to print. Cut to config.GRAPH_PRINT_MAX_CHARACTERS.
+
+        Returns:
+            None.
+
+        Example:
+            self._print("_run_pagerank", "best nodes: max (0.081)")
+            # prints:  [GraphSearch._run_pagerank] best nodes: max (0.081)
+        """
+        if not self.verbose:
+            return
+
+        if len(message) > config.GRAPH_PRINT_MAX_CHARACTERS:
+            message = message[:config.GRAPH_PRINT_MAX_CHARACTERS] + "..."
+        tqdm.write(f"[GraphSearch.{function_name}] {message}")
