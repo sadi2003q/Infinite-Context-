@@ -78,6 +78,7 @@ from tqdm import tqdm
 
 import config
 from data.benchmark_format import load_split
+from data.benchmark_format import make_question
 from data.benchmark_format import make_turn
 from graph.graph_builder import GraphBuilder
 from graph.graph_picture import GraphPicture
@@ -116,6 +117,48 @@ SAMPLE_SESSIONS = [
 
 # The replacements we expect, as (turn of the old note, turn of the new note).
 EXPECTED_REPLACEMENTS = [(1, 5), (2, 6)]
+
+# Hand-written questions about the sample chat, for Part 6 (search).
+# Each one is (question, correct answer, question type, evidence turns).
+# Turn numbers count from 0: turn 5 is "Big news: we adopted a puppy! ...".
+SAMPLE_QUESTIONS = [
+    ("What is the name of Melanie's dog?", "Max", "single fact", [5]),
+    ("What laptop does Caroline use now?", "A MacBook Air", "updated fact", [6]),
+    ("What laptop did Caroline use before?", "An old Windows laptop", "old fact", [2]),
+    ("What does Melanie like to paint?", "Landscapes, and a sunset at the beach", "two turns", [3, 7]),
+    ("Did Melanie have any pets in May 2023?", "No", "old fact", [1]),
+]
+
+
+def make_sample_questions():
+    """Build the hand-written questions about the sample chat in the common format.
+
+    Args:
+        None.
+
+    Returns:
+        list of dict: 5 questions (see data/benchmark_format.py, make_question),
+            each with its evidence turns.
+
+    Example:
+        questions = make_sample_questions()
+        # questions[0]["question"]              -> "What is the name of Melanie's dog?"
+        # questions[0]["evidence_turn_numbers"] -> [5]
+    """
+    questions = []
+    for question_number, (question_text, answer, question_type, evidence_turns) in enumerate(SAMPLE_QUESTIONS):
+        question = make_question(
+            question_id=f"sample_q{question_number + 1}",
+            question_type=question_type,
+            question_text=question_text,
+            correct_answer=answer,
+            question_date="",
+            evidence_turn_numbers=evidence_turns,
+            evidence_source="marked_turns",
+            is_abstention=False,
+        )
+        questions.append(question)
+    return questions
 
 
 def make_sample_turns():
@@ -947,8 +990,8 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
     Args:
         graph (dict): The saved graph.
         turns (list of dict): The turns the graph was built from.
-        questions (list of dict or None): The conversation's questions. None for
-            the sample chat (then only --question works).
+        questions (list of dict or None): The conversation's questions (for the
+            sample chat, the hand-written SAMPLE_QUESTIONS). None = only --question works.
         results_file_name (str): Used in the run and result file names.
         arguments (argparse.Namespace): The terminal settings.
 
@@ -974,7 +1017,7 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
         return
 
     if questions is None:
-        print("  The sample chat has no benchmark questions. Add --question \"...\" to search it.")
+        print("  No questions for this source. Add --question \"...\" to search it.")
         return
 
     # Step 1: the questions that can be scored.
@@ -1237,8 +1280,8 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
         arguments (argparse.Namespace): The terminal settings.
         start_fresh_notes (bool): True = make every note again in Part 1.
         expected_replacements (list of tuple or None): Sample chat only.
-        questions (list of dict or None): The conversation's questions, used only
-            by Part 6 (search). Default: None (sample chat).
+        questions (list of dict or None): The questions, used only by Part 6
+            (search). Default: None.
 
     Returns:
         None. Everything is printed and saved in results/graph/.
@@ -1338,7 +1381,7 @@ def run_sample(groq_client, arguments):
     """
     turns = make_sample_turns()
     print(f"Source: sample chat ({len(turns)} turns) | part: {arguments.part}")
-    run_pipeline(groq_client, turns, "sample", "sample", arguments, True, EXPECTED_REPLACEMENTS)
+    run_pipeline(groq_client, turns, "sample", "sample", arguments, True, EXPECTED_REPLACEMENTS, make_sample_questions())
 
 
 # ------------------------------------------------------------------
