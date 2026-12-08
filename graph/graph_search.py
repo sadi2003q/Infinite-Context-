@@ -286,7 +286,7 @@ class GraphSearch:
     # ==================================================================
     # PUBLIC FUNCTIONS
     # ==================================================================
-    def search(self, question_text, speaker_names=None):
+    def search(self, question_text, speaker_names=None, extra_start_nodes=None):
         """Search the graph for one question: starting nodes -> PageRank -> best notes.
 
         Steps (each one is a private function below):
@@ -304,6 +304,10 @@ class GraphSearch:
             speaker_names (list of str or None): The people talking in the
                 conversation, used only when no node matches the question.
                 None = no speakers known.
+            extra_start_nodes (dict or None): More starting nodes, {node key:
+                weight}, added to the question's own (hybrid_search.py gives the
+                nodes of the keyword search's best notes here). A node in both
+                keeps the higher weight. None = only the question's nodes.
 
         Returns:
             dict: With the keys
@@ -333,6 +337,15 @@ class GraphSearch:
 
         # Step 1: where the walk starts.
         start_nodes = self._find_start_nodes(question_text)
+
+        # Extra starting nodes (hybrid search), keeping the higher weight.
+        if extra_start_nodes is not None:
+            for node_key in extra_start_nodes:
+                if node_key not in self.graph["nodes"]:
+                    continue
+                extra_weight = extra_start_nodes[node_key]
+                if node_key not in start_nodes or start_nodes[node_key] < extra_weight:
+                    start_nodes[node_key] = extra_weight
         used_fallback = False
         if len(start_nodes) == 0:
             start_nodes = self._fallback_start_nodes(speaker_names)

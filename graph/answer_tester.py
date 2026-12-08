@@ -2,7 +2,8 @@
 Phase 3, Stage 6: the answer test - does the graph memory give correct answers?
 
 For every benchmark question:
-    1. GraphSearch picks the notes, TurnScorer chooses the raw turns (no model calls)
+    1. the search (graph, keyword or hybrid, settings["search"]) picks the notes,
+       TurnScorer chooses the raw turns (no model calls)
     2. GraphAnswerer: the main model (Qwen 27B) answers from them (1 call)
     3. JudgeModel: the judge (gpt-oss-120b) says correct or not (1 call),
        with the same judge and prompts as the Phase 1 baseline, so the two
@@ -46,7 +47,7 @@ from tqdm import tqdm
 
 import config
 from graph.graph_answerer import GraphAnswerer
-from graph.graph_search import GraphSearch
+from graph.hybrid_search import build_search
 from graph.turn_scorer import TurnScorer
 from harness.judge_model import JudgeModel
 
@@ -57,10 +58,10 @@ class AnswerTester:
     Attributes:
         graph (dict): The saved graph.
         turns (list of dict): The conversation's turns.
-        settings (dict): The search settings (note_scoring, turn_choice, window,
-            max_opened_turns, use_link_weights, answer_model).
+        settings (dict): The search settings (search, note_scoring, turn_choice,
+            window, max_opened_turns, use_link_weights, answer_model).
         speaker_names (list of str): The speakers (for the search's fallback).
-        graph_search (GraphSearch): Ready to search.
+        search_object (GraphSearch, FlatSearch or HybridSearch): Ready to search.
         turn_scorer (TurnScorer): Ready to choose turns.
         graph_answerer (GraphAnswerer): Asks the answering model.
         judge_model (JudgeModel): Asks the judge.
@@ -77,8 +78,8 @@ class AnswerTester:
             groq_client (GroqClient): The shared Groq client.
             graph (dict): The saved graph.
             turns (list of dict): The turns the graph was built from.
-            settings (dict): With the keys note_scoring, turn_choice, window,
-                max_opened_turns, use_link_weights and answer_model.
+            settings (dict): With the keys search, note_scoring, turn_choice,
+                window, max_opened_turns, use_link_weights and answer_model.
             verbose (bool): If True, every class prints what it receives and
                 returns. Default: False.
 
@@ -86,7 +87,7 @@ class AnswerTester:
             None.
 
         Example:
-            settings = {"note_scoring": "lift", "turn_choice": "note_order", "window": 5,
+            settings = {"search": "hybrid_merged", "note_scoring": "lift", "turn_choice": "note_order", "window": 5,
                         "max_opened_turns": 5, "use_link_weights": True, "answer_model": "main"}
             answer_tester = AnswerTester(groq_client, graph, turns, settings)
         """
@@ -101,11 +102,12 @@ class AnswerTester:
             if turn["speaker"] not in self.speaker_names:
                 self.speaker_names.append(turn["speaker"])
 
-        self.graph_search = GraphSearch(
+        self.search_object = build_search(
             graph,
-            verbose=verbose,
-            use_link_weights=settings["use_link_weights"],
+            settings["search"],
             note_scoring=settings["note_scoring"],
+            use_link_weights=settings["use_link_weights"],
+            verbose=verbose,
         )
         self.turn_scorer = TurnScorer(
             graph["notes"],
@@ -196,7 +198,7 @@ class AnswerTester:
         start_time = time.time()
 
         # Step 1: search and choose turns (no model calls).
-        search_result = self.graph_search.search(question["question"], self.speaker_names)
+        search_result = self.search_object.search(question["question"], self.speaker_names)
         turn_choice = self.turn_scorer.choose_turns(search_result["picked_notes"])
         evidence_read, evidence_in_notes = self._check_evidence(question, search_result, turn_choice)
 

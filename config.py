@@ -402,6 +402,28 @@ SEARCH_STOP_WORDS = [
 # sum 5.0%, skip_speakers 32.2%, lift 51.3% -> lift kept.
 SEARCH_NOTE_SCORING = "lift"
 
+# Which search finds the notes (graph/hybrid_search.py, build_search):
+#   "graph"          - question words -> nodes -> Personalized PageRank (Stage 4)
+#   "keyword"        - keyword search over the notes (BM25), no graph
+#   "hybrid_seeded"  - keyword search's best notes give extra starting nodes
+#                      for the graph search
+#   "hybrid_merged"  - hybrid_seeded, then its notes and the keyword search's
+#                      notes are merged into one list by rank
+# Stage 5 ladder (LoCoMo development conversation 1, window 5): keyword 77.4%
+# read hit, graph 53.3%.
+SEARCH_KIND = "graph"
+
+# Hybrid search: how many of the keyword search's best notes give their nodes
+# as extra starting nodes, and the starting weight of those nodes (the
+# question's own nodes have weight 1.0).
+HYBRID_SEED_NOTES = 5
+HYBRID_SEED_NODE_WEIGHT = 0.5
+
+# Hybrid merged: when two ranked lists are merged, a note at rank r in a list
+# adds 1 / (HYBRID_MERGE_CONSTANT + r). 60 is the usual value ("reciprocal rank
+# fusion"); a bigger number makes ranks matter less.
+HYBRID_MERGE_CONSTANT = 60
+
 # How the raw turns are chosen after the notes are picked (graph/turn_scorer.py):
 #   "note_order"   - open the turns of the best notes, best note first
 #   "turn_scoring" - borrowed idea 1: score each turn by the share of its notes

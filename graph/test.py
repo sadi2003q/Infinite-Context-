@@ -23,10 +23,11 @@ The full pipeline, one part after the other:
             main model answers from what it found (one call), the terminal shows
             the question, the answer and the full context, and an HTML page
             shows the answer's path through the graph.
-    Part 8, ladder (Stage 5): the same questions searched five ways - keyword
+    Part 8, ladder (Stage 5): the same questions searched seven ways - keyword
             search (BM25 over the notes), graph one step (unweighted, weighted),
-            graph PageRank (unweighted, weighted) - one table of evidence hit
-            rates (no model calls).
+            graph PageRank (unweighted, weighted), and two hybrids (keyword
+            search seeds the graph; seeds + merged lists) - one table of
+            evidence hit rates (no model calls).
     Part 9, answer (Stage 6): every question is searched, answered by the main
             model and judged by the judge model (2 calls per question), for
             --runs runs; accuracy overall, by type, and with or without the
@@ -113,6 +114,9 @@ from graph.relation_labeler import RelationLabeler
 from graph.answer_path_picture import AnswerPathPicture
 from graph.answer_tester import AnswerTester
 from graph.flat_search import FlatSearch
+from graph.hybrid_search import SEARCH_KINDS
+from graph.hybrid_search import HybridSearch
+from graph.hybrid_search import build_search
 from graph.graph_answerer import GraphAnswerer
 from graph.graph_search import GraphSearch
 from graph.graph_search import NOTE_SCORING_CHOICES
@@ -1034,12 +1038,12 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
     print_title("Part 6: graph search (Personalized PageRank)")
 
     speaker_names = find_speaker_names(turns)
-    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights, note_scoring=arguments.note_scoring)
+    graph_search = build_search(graph, arguments.search, note_scoring=arguments.note_scoring, use_link_weights=not arguments.no_link_weights, verbose=arguments.verbose)
     print(
         f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
         f"| link weights: {'off' if arguments.no_link_weights else 'on'} "
         f"| note budget: {config.SEARCH_NOTES_TOKEN_BUDGET} tokens | most turns opened: {arguments.max_opened_turns} "
-        f"| note scoring: {arguments.note_scoring}"
+        f"| note scoring: {arguments.note_scoring} | search: {arguments.search}"
     )
 
     # One typed question: print its trace and stop.
@@ -1076,7 +1080,7 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
     # Trace files for the chosen setting only.
     weights_text = "unweighted" if arguments.no_link_weights else "weighted"
     run_name = (
-        f"phase3_stage4_{results_file_name}_{weights_text}_{arguments.note_scoring}_"
+        f"phase3_stage4_{results_file_name}_{arguments.search}_{weights_text}_{arguments.note_scoring}_"
         f"{arguments.turn_choice}_window{arguments.window}"
     )
     search_trace = SearchTrace(run_name, verbose=arguments.verbose)
@@ -1143,11 +1147,12 @@ def run_search_part(graph, turns, questions, results_file_name, arguments):
     print_search_by_type(rows_per_setting[(arguments.turn_choice, arguments.window)], arguments)
 
     # Step 6: save everything.
-    results_path = config.GRAPH_RESULTS_FOLDER / f"search_{results_file_name}_{weights_text}_{arguments.note_scoring}.json"
+    results_path = config.GRAPH_RESULTS_FOLDER / f"search_{results_file_name}_{arguments.search}_{weights_text}_{arguments.note_scoring}.json"
     save_json_file(results_path, {
         "settings": {
             "link_weights": not arguments.no_link_weights,
             "note_scoring": arguments.note_scoring,
+            "search": arguments.search,
             "damping": config.SEARCH_PAGERANK_DAMPING,
             "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
             "minimum_match_share": config.SEARCH_MINIMUM_MATCH_SHARE,
@@ -1372,7 +1377,7 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
     print_title("Part 7: ask the graph memory")
     print(
         f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
-        f"| turns: {arguments.turn_choice}, window {arguments.window} | note scoring: {arguments.note_scoring} "
+        f"| search: {arguments.search} | turns: {arguments.turn_choice}, window {arguments.window} | note scoring: {arguments.note_scoring} "
         f"| answer model: {arguments.answer_model}"
     )
 
@@ -1382,7 +1387,7 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
         print(f"  Benchmark question {arguments.question_index} of {len(questions)} ({question['question_type']})")
 
     # Step 2: search the graph and choose the turns (no model calls).
-    graph_search = GraphSearch(graph, verbose=arguments.verbose, use_link_weights=not arguments.no_link_weights, note_scoring=arguments.note_scoring)
+    graph_search = build_search(graph, arguments.search, note_scoring=arguments.note_scoring, use_link_weights=not arguments.no_link_weights, verbose=arguments.verbose)
     turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
     search_result = graph_search.search(question["question"], find_speaker_names(turns))
     turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
@@ -1424,7 +1429,7 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
 # Part 8: the search comparison ladder (Stage 5, no model calls)
 # ------------------------------------------------------------------
 def make_ladder_searches(graph, arguments):
-    """Make the five searches of the ladder, simplest first.
+    """Make the seven searches of the ladder, simplest first (the last two are hybrids).
 
     Every graph rung uses the same note scoring (--note-scoring), so the only
     differences between rungs are the ones named.
@@ -1451,12 +1456,16 @@ def make_ladder_searches(graph, arguments):
             graph, verbose=arguments.verbose, use_link_weights=False, note_scoring=arguments.note_scoring, spread="pagerank")),
         ("5 graph, weighted, PageRank", GraphSearch(
             graph, verbose=arguments.verbose, use_link_weights=True, note_scoring=arguments.note_scoring, spread="pagerank")),
+        ("6 hybrid: keyword seeds graph", HybridSearch(
+            graph, "hybrid_seeded", verbose=arguments.verbose, note_scoring=arguments.note_scoring)),
+        ("7 hybrid: seeds + merged lists", HybridSearch(
+            graph, "hybrid_merged", verbose=arguments.verbose, note_scoring=arguments.note_scoring)),
     ]
     return ladder_searches
 
 
 def run_ladder_part(graph, turns, questions, results_file_name, arguments):
-    """Part 8: search the same questions five ways and compare their evidence hit rates (Stage 5 result).
+    """Part 8: search the same questions seven ways and compare their evidence hit rates (Stage 5 result).
 
     The turn choice and window are the same for every rung (--turn-choice,
     --window), so only the search itself changes.
@@ -1621,6 +1630,7 @@ def run_answer_part(groq_client, graph, turns, questions, results_file_name, arg
         test_questions = questions[:arguments.questions]
 
     settings = {
+        "search": arguments.search,
         "note_scoring": arguments.note_scoring,
         "turn_choice": arguments.turn_choice,
         "window": arguments.window,
@@ -1633,12 +1643,15 @@ def run_answer_part(groq_client, graph, turns, questions, results_file_name, arg
         f"| questions: {len(test_questions)} | runs: {arguments.runs}"
     )
     print(
-        f"  Settings: note scoring {settings['note_scoring']} | turns {settings['turn_choice']}, window {settings['window']} "
+        f"  Settings: search {settings['search']} | note scoring {settings['note_scoring']} | turns {settings['turn_choice']}, window {settings['window']} "
         f"| answer model {settings['answer_model']} | judge {config.JUDGE_MODEL_NAME}"
     )
 
     answer_tester = AnswerTester(groq_client, graph, turns, settings, verbose=arguments.verbose)
-    settings_text = f"{settings['note_scoring']}_{settings['turn_choice']}_window{settings['window']}_{settings['answer_model']}"
+    settings_text = (
+        f"{settings['search']}_{settings['note_scoring']}_{settings['turn_choice']}_"
+        f"window{settings['window']}_{settings['answer_model']}"
+    )
 
     # Step 2: each run (saved and resumable).
     summaries = []
@@ -2331,7 +2344,7 @@ def parse_arguments():
         argparse.Namespace: source, part, conversation_index, turns, compare_with,
             link_weight_counts, half_life_days, old_note_factor, questions, fresh,
             show_pairs, verbose, and the search settings turn_choice, window,
-            max_opened_turns, no_link_weights, note_scoring, question, question_index, answer_model, runs.
+            max_opened_turns, no_link_weights, search, note_scoring, question, question_index, answer_model, runs.
 
     Example:
         python -m graph.test --source locomo --turns 40
@@ -2468,6 +2481,15 @@ def parse_arguments():
         default=config.SEARCH_MAX_OPENED_TURNS,
         help=f"The most raw turns opened per question, before the window. "
              f"(Default: {config.SEARCH_MAX_OPENED_TURNS})",
+    )
+    parser.add_argument(
+        "--search",
+        choices=SEARCH_KINDS,
+        default=config.SEARCH_KIND,
+        help=f"Which search finds the notes (--part search, ask, answer): graph = question words -> "
+             f"PageRank; keyword = BM25 over the notes; hybrid_seeded = keyword search's best notes give "
+             f"extra starting nodes to the graph; hybrid_merged = hybrid_seeded merged with keyword search "
+             f"by rank. (Default: {config.SEARCH_KIND})",
     )
     parser.add_argument(
         "--note-scoring",
