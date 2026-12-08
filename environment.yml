@@ -50,6 +50,10 @@ dependencies:
       # Graph library: runs Personalized PageRank over the memory graph.
       - networkx>=3.2
 
+      # networkx's PageRank does its sums with these two number libraries.
+      - numpy>=1.26
+      - scipy>=1.11
+
       # ---------------- Later phases ----------------
       # New libraries are added here when a stage needs them
       # (for example rank_bm25, sentence-transformers).
