@@ -23,11 +23,15 @@ The full pipeline, one part after the other:
             main model answers from what it found (one call), the terminal shows
             the question, the answer and the full context, and an HTML page
             shows the answer's path through the graph.
-    Part 8, ladder (Stage 5): the same questions searched seven ways - keyword
+    Part 8, ladder (Stage 5, extended in Stage 5b): the same questions searched
+            many ways - rung 0 reads only the last turns (no search); keyword
             search (BM25 over the notes), graph one step (unweighted, weighted),
-            graph PageRank (unweighted, weighted), and two hybrids (keyword
-            search seeds the graph; seeds + merged lists) - one table of
-            evidence hit rates (no model calls).
+            graph PageRank (unweighted, weighted), two keyword hybrids; then the
+            meaning-based rungs (embedding model, borrowed idea 4): meaning
+            search over the notes, graph with meaning starting nodes, and two
+            meaning hybrids (--skip-meaning leaves them out). One table of
+            evidence hit rates, with "opened" and "window only" hits apart, and
+            checks of whether the evidence can be reached at all (no Groq calls).
     Part 9, answer (Stage 6): every question is searched, answered by the main
             model and judged by the judge model (2 calls per question), for
             --runs runs; accuracy overall, by type, and with or without the
@@ -135,6 +139,7 @@ from graph.hybrid_search import SEARCH_KINDS
 from graph.hybrid_search import HybridSearch
 from graph.hybrid_search import build_search
 from graph.locomo_plus_memory import LocomoPlusMemory
+from graph.meaning_search import MeaningSearch
 from graph.graph_answerer import GraphAnswerer
 from graph.graph_search import GraphSearch
 from graph.graph_search import NOTE_SCORING_CHOICES
@@ -1447,14 +1452,17 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
 # Part 8: the search comparison ladder (Stage 5, no model calls)
 # ------------------------------------------------------------------
 def make_ladder_searches(graph, arguments):
-    """Make the seven searches of the ladder, simplest first (the last two are hybrids).
+    """Make the searches of the ladder, simplest first.
 
-    Every graph rung uses the same note scoring (--note-scoring), so the only
-    differences between rungs are the ones named.
+    Rungs 1 to 7 are the Stage 5 ladder (word-based). Rungs 8 to 11 are the
+    Stage 5b meaning-based searches (embedding model, borrowed idea 4); they are
+    left out with --skip-meaning. Every graph rung uses the same note scoring
+    (--note-scoring), so the only differences between rungs are the ones named.
 
     Args:
-        graph (dict): The saved graph.
-        arguments (argparse.Namespace): The terminal settings (note_scoring, verbose).
+        graph (dict): The graph.
+        arguments (argparse.Namespace): The terminal settings (note_scoring,
+            skip_meaning, verbose).
 
     Returns:
         list of tuple: (rung name, search object). Each search object has a
@@ -1479,14 +1487,403 @@ def make_ladder_searches(graph, arguments):
         ("7 hybrid: seeds + merged lists", HybridSearch(
             graph, "hybrid_merged", verbose=arguments.verbose, note_scoring=arguments.note_scoring)),
     ]
+
+    # Rungs 8 to 11: meaning-based (needs sentence-transformers).
+    if not arguments.skip_meaning:
+        ladder_searches.append(("8 meaning search (no graph)", MeaningSearch(graph, verbose=arguments.verbose)))
+        ladder_searches.append(("9 graph, words + meaning start", GraphSearch(
+            graph, verbose=arguments.verbose, use_link_weights=True, note_scoring=arguments.note_scoring,
+            spread="pagerank", start_nodes_by="words_and_meaning")))
+        ladder_searches.append(("10 hybrid: meaning seeds graph", HybridSearch(
+            graph, "meaning_seeded", verbose=arguments.verbose, note_scoring=arguments.note_scoring)))
+        ladder_searches.append(("11 hybrid: meaning seeds + merged", HybridSearch(
+            graph, "meaning_merged", verbose=arguments.verbose, note_scoring=arguments.note_scoring)))
+
     return ladder_searches
 
 
-def run_ladder_part(graph, turns, questions, results_file_name, arguments):
-    """Part 8: search the same questions seven ways and compare their evidence hit rates (Stage 5 result).
+def time_gap_group(time_gap_days):
+    """Put a time gap (days between the evidence and the question) into one of three groups.
 
-    The turn choice and window are the same for every rung (--turn-choice,
-    --window), so only the search itself changes.
+    Used only when a question has the key "time_gap_days" (for example LoCoMo-Plus).
+
+    Args:
+        time_gap_days (int): Days between the evidence and the question.
+
+    Returns:
+        str: "0-30 days", "31-90 days" or "91+ days".
+
+    Example:
+        time_gap_group(60)  # -> "31-90 days"
+    """
+    if time_gap_days <= 30:
+        return "0-30 days"
+    if time_gap_days <= 90:
+        return "31-90 days"
+    return "91+ days"
+
+
+def choose_recent_turns(turns, number_of_turns):
+    """The "no search" reference rung: read only the last turns of the conversation.
+
+    This is what a plain chat model with a short memory sees. If the evidence
+    is among these turns, any method finds it for free.
+
+    Args:
+        turns (list of dict): The conversation's turns.
+        number_of_turns (int): How many of the last turns are read.
+
+    Returns:
+        dict: The keys TurnScorer.choose_turns gives that the ladder uses:
+            opened_turns (empty: nothing is opened by a search), read_turns, read_tokens.
+
+    Example:
+        choose_recent_turns(turns, 55)["read_turns"]  # -> [574, 575, ..., 628]
+    """
+    recent_turns = turns[-number_of_turns:]
+
+    read_turns = []
+    read_tokens = 0
+    for turn in recent_turns:
+        read_turns.append(turn["turn_number"])
+        # Same estimate as TurnScorer: about 4 characters per token.
+        read_tokens = read_tokens + len(str(turn["text"])) // 4 + 1
+
+    return {"opened_turns": [], "read_turns": read_turns, "read_tokens": read_tokens}
+
+
+def make_ladder_row(question, search_result, turn_choice):
+    """One ladder row: what one search found for one question.
+
+    Besides the Stage 5 measures, it splits a read hit into two kinds:
+        opened_hit      - an evidence turn was itself OPENED (the search really
+                          pointed at it)
+        window_only_hit - the evidence was read only because it sits next to an
+                          opened turn (luck of the surrounding-turns window)
+
+    Args:
+        question (dict): The question (needs question_id, question_type,
+            evidence_turn_numbers; time_gap_days is used if present).
+        search_result (dict): From any search (needs picked_notes).
+        turn_choice (dict): From TurnScorer.choose_turns or choose_recent_turns.
+
+    Returns:
+        dict: The row.
+
+    Example:
+        row = make_ladder_row(question, search_result, turn_choice)
+        # row["any_hit"] -> True, row["opened_hit"] -> False, row["window_only_hit"] -> True
+    """
+    evidence_check = check_evidence(question, search_result, turn_choice)
+
+    # Was an evidence turn itself opened?
+    opened_hit = False
+    for evidence_turn in question["evidence_turn_numbers"]:
+        if evidence_turn in turn_choice["opened_turns"]:
+            opened_hit = True
+
+    window_only_hit = evidence_check["any_hit"] and not opened_hit
+
+    row = {
+        "question_id": question["question_id"],
+        "question_type": question["question_type"],
+        "note_turns_hit": evidence_check["note_turns_hit"],
+        "opened_hit": opened_hit,
+        "any_hit": evidence_check["any_hit"],
+        "window_only_hit": window_only_hit,
+        "hit_share": evidence_check["hit_share"],
+        "opened_turns": len(turn_choice["opened_turns"]),
+        "read_turns": len(turn_choice["read_turns"]),
+        "read_tokens": turn_choice["read_tokens"],
+    }
+
+    # Group by time gap only when the data gives one.
+    if "time_gap_days" in question:
+        row["time_gap_group"] = time_gap_group(question["time_gap_days"])
+    return row
+
+
+def average_ladder_rows(rows):
+    """Average the ladder rows of one rung: the Stage 5 measures plus opened and window-only hits.
+
+    Args:
+        rows (list of dict): Rows from make_ladder_row. Not empty.
+
+    Returns:
+        dict: The keys of average_search_rows, plus opened_hit_rate and window_only_hit_rate.
+    """
+    averages = average_search_rows(rows)
+
+    opened_hits = 0
+    window_only_hits = 0
+    for row in rows:
+        if row["opened_hit"]:
+            opened_hits = opened_hits + 1
+        if row["window_only_hit"]:
+            window_only_hits = window_only_hits + 1
+
+    averages["opened_hit_rate"] = opened_hits / len(rows)
+    averages["window_only_hit_rate"] = window_only_hits / len(rows)
+    return averages
+
+
+def describe_question_reach(question, graph, word_search, speaker_names):
+    """Why can (or can't) a search reach the evidence? Three yes/no checks, the same for every rung.
+
+        question_matches_topic  - a node other than a speaker has all its words in
+                                  the question (so word-based graph search has a
+                                  real way in, not only the speakers)
+        evidence_has_notes      - the evidence turns made at least one note (a note
+                                  search can only find evidence that has notes)
+        evidence_has_topic      - an evidence note mentions something other than
+                                  the speakers (so the graph has a topic node to
+                                  walk to, not only the speakers' nodes)
+
+    Args:
+        question (dict): The question (needs question, evidence_turn_numbers).
+        graph (dict): The graph (nodes, notes).
+        word_search (GraphSearch): A word-based GraphSearch on this graph (its
+            word matching is reused).
+        speaker_names (list of str): The speakers.
+
+    Returns:
+        dict: question_id and the three checks (bool).
+
+    Example:
+        describe_question_reach(question, graph, GraphSearch(graph), ["Joanna", "Nate"])
+        # -> {"question_id": "...", "question_matches_topic": False, "evidence_has_notes": True, "evidence_has_topic": False}
+    """
+    # The speakers' node keys (small letters, single spaces, as in GraphBuilder).
+    speaker_node_keys = []
+    for speaker_name in speaker_names:
+        speaker_node_keys.append(" ".join(str(speaker_name).split()).lower())
+
+    # Check 1: does the question's wording match a node that is not a speaker?
+    question_matches_topic = False
+    word_start_nodes = word_search._find_start_nodes(question["question"])
+    for node_key in word_start_nodes:
+        if node_key not in speaker_node_keys:
+            question_matches_topic = True
+
+    # Checks 2 and 3: the notes made from the evidence turns.
+    evidence_has_notes = False
+    evidence_has_topic = False
+    for note in graph["notes"]:
+        if note["turn_number"] not in question["evidence_turn_numbers"]:
+            continue
+        evidence_has_notes = True
+        for mention in note["mentions"]:
+            mention_key = " ".join(str(mention).split()).lower()
+            if mention_key not in speaker_node_keys:
+                evidence_has_topic = True
+
+    return {
+        "question_id": question["question_id"],
+        "question_matches_topic": question_matches_topic,
+        "evidence_has_notes": evidence_has_notes,
+        "evidence_has_topic": evidence_has_topic,
+    }
+
+
+def print_reach_summary(reach_rows):
+    """Print the share of questions passing each reach check (see describe_question_reach).
+
+    Args:
+        reach_rows (list of dict): One row per question. Not empty.
+
+    Returns:
+        dict: {check name: share from 0 to 1}, for saving.
+    """
+    check_names = ["question_matches_topic", "evidence_has_notes", "evidence_has_topic"]
+    check_texts = {
+        "question_matches_topic": "question's words match a topic node (not only the speakers)",
+        "evidence_has_notes": "evidence turns made at least one note",
+        "evidence_has_topic": "evidence notes mention a topic (not only the speakers)",
+    }
+
+    reach_summary = {}
+    print()
+    print("  Can the evidence be reached? (same for every rung)")
+    for check_name in check_names:
+        number_passing = 0
+        for reach_row in reach_rows:
+            if reach_row[check_name]:
+                number_passing = number_passing + 1
+        share = number_passing / len(reach_rows)
+        reach_summary[check_name] = share
+        print(f"    {share * 100:>5.1f}%  {check_texts[check_name]}")
+    return reach_summary
+
+
+def print_ladder_group_table(rows_per_rung, rung_names, group_key, title):
+    """Print the read hit of every rung for each group (question type or time gap).
+
+    Args:
+        rows_per_rung (dict): {rung name: list of rows}.
+        rung_names (list of str): The rungs, in table order.
+        group_key (str): A row key, for example "question_type" or "time_gap_group".
+        title (str): The line printed above the table.
+
+    Returns:
+        dict: {group: {rung name: read hit rate}}, for saving.
+    """
+    groups = []
+    for row in rows_per_rung[rung_names[0]]:
+        group = str(row[group_key])
+        if group not in groups:
+            groups.append(group)
+    groups.sort()
+
+    print()
+    print(f"  {title} (columns = rung numbers above):")
+    header = f"    {'Group':<20} {'Questions':>9}"
+    for rung_name in rung_names:
+        rung_number = rung_name.split(" ")[0]
+        header = header + f" {rung_number:>6}"
+    print(header)
+    print(f"    {'-' * 20} {'-' * 9}" + f" {'-' * 6}" * len(rung_names))
+
+    table = {}
+    for group in groups:
+        table[group] = {}
+        line = ""
+        number_of_questions = 0
+        for rung_name in rung_names:
+            group_rows = []
+            for row in rows_per_rung[rung_name]:
+                if str(row[group_key]) == group:
+                    group_rows.append(row)
+            number_of_questions = len(group_rows)
+            read_hit_rate = average_search_rows(group_rows)["read_hit_rate"]
+            table[group][rung_name] = read_hit_rate
+            line = line + f" {read_hit_rate * 100:>5.1f}%"
+        print(f"    {shorten(group, 20):<20} {number_of_questions:>9}" + line)
+    return table
+
+
+def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_name, arguments):
+    """The search ladder on any data: every rung, every question; one table of hit rates (no Groq calls).
+
+    Works for one graph with many questions (a LoCoMo conversation) and for many
+    graphs with one question each (LoCoMo-Plus samples) in the same way.
+
+    Rung 0 reads only the last turns (no search), as a reference. The turn
+    choice and window are the same for every rung (--turn-choice, --window),
+    so only the search changes.
+
+    Args:
+        graphs_with_questions (iterable of tuple): (graph, turns, questions) per graph.
+            Can be a list or a generator (graphs made one at a time, to save memory).
+        number_of_graphs (int): How many tuples there are (for the progress bar).
+        results_file_name (str): Used in the result file name.
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None. The tables are printed and saved.
+    """
+    recent_turn_count = arguments.max_opened_turns * (2 * arguments.window + 1)
+    recent_rung_name = f"0 last {recent_turn_count} turns (no search)"
+    print(
+        f"  Settings: graph note scoring {arguments.note_scoring} | turns {arguments.turn_choice}, window {arguments.window}, "
+        f"{arguments.max_opened_turns} opened | note budget {config.SEARCH_NOTES_TOKEN_BUDGET} tokens "
+        f"| meaning rungs: {'off' if arguments.skip_meaning else config.EMBEDDING_MODEL_NAME}"
+    )
+
+    rows_per_rung = {recent_rung_name: []}
+    rung_names = [recent_rung_name]
+    reach_rows = []
+
+    # Step 1: every graph, every question, every rung.
+    show_graph_bar = number_of_graphs > 1
+    for graph, turns, questions in tqdm(graphs_with_questions, total=number_of_graphs, desc="  Graphs", unit="graph", disable=not show_graph_bar):
+        speaker_names = find_speaker_names(turns)
+        turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
+        ladder_searches = make_ladder_searches(graph, arguments)
+        word_search = GraphSearch(graph, note_scoring=arguments.note_scoring)
+
+        for rung_name, search_object in ladder_searches:
+            if rung_name not in rows_per_rung:
+                rows_per_rung[rung_name] = []
+                rung_names.append(rung_name)
+
+        show_question_bar = len(questions) > 1
+        for question in tqdm(questions, desc="  Questions", unit="question", disable=not show_question_bar):
+            reach_rows.append(describe_question_reach(question, graph, word_search, speaker_names))
+
+            # Rung 0: no search, only the last turns.
+            recent_choice = choose_recent_turns(turns, recent_turn_count)
+            rows_per_rung[recent_rung_name].append(make_ladder_row(question, {"picked_notes": []}, recent_choice))
+
+            # Rungs 1 and up: the searches.
+            for rung_name, search_object in ladder_searches:
+                search_result = search_object.search(question["question"], speaker_names)
+                turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
+                rows_per_rung[rung_name].append(make_ladder_row(question, search_result, turn_choice))
+
+    if len(reach_rows) == 0:
+        print("  No questions to search.")
+        return
+
+    # Step 2: why the evidence can or cannot be reached.
+    reach_summary = print_reach_summary(reach_rows)
+
+    # Step 3: the main table.
+    #   Note hit    - a picked note comes from an evidence turn
+    #   Opened hit  - an evidence turn itself was opened
+    #   Read hit    - an evidence turn was read (opened, or inside the window)
+    #   Window only - read ONLY thanks to the window (Read hit - Opened hit)
+    print()
+    print(f"  Questions: {len(reach_rows)}")
+    print(f"    {'Search':<34} {'Note hit':>9} {'Opened':>8} {'Read hit':>9} {'Window':>8} {'Read':>6} {'Tokens':>7}")
+    print(f"    {'-' * 34} {'-' * 9} {'-' * 8} {'-' * 9} {'-' * 8} {'-' * 6} {'-' * 7}")
+    table_rows = []
+    for rung_name in rung_names:
+        averages = average_ladder_rows(rows_per_rung[rung_name])
+        averages["search"] = rung_name
+        table_rows.append(averages)
+        print(
+            f"    {rung_name:<34} {averages['note_hit_rate'] * 100:>8.1f}% {averages['opened_hit_rate'] * 100:>7.1f}% "
+            f"{averages['read_hit_rate'] * 100:>8.1f}% {averages['window_only_hit_rate'] * 100:>7.1f}% "
+            f"{averages['average_read_turns']:>6.1f} {averages['average_read_tokens']:>7.0f}"
+        )
+    print("    (Opened = the search pointed at the evidence turn; Window = read only because it sits next to an opened turn)")
+
+    # Step 4: by question type, and by time gap if the data gives one.
+    by_type_table = print_ladder_group_table(rows_per_rung, rung_names, "question_type", "Read hit by question type")
+    by_gap_table = None
+    if "time_gap_group" in rows_per_rung[recent_rung_name][0]:
+        by_gap_table = print_ladder_group_table(rows_per_rung, rung_names, "time_gap_group", "Read hit by time gap")
+
+    # Step 5: save the tables and every row (for checks by hand).
+    results_path = config.GRAPH_RESULTS_FOLDER / (
+        f"ladder_{results_file_name}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}.json"
+    )
+    save_json_file(results_path, {
+        "settings": {
+            "note_scoring": arguments.note_scoring,
+            "turn_choice": arguments.turn_choice,
+            "window": arguments.window,
+            "max_opened_turns": arguments.max_opened_turns,
+            "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
+            "recent_turns_read": recent_turn_count,
+            "embedding_model": None if arguments.skip_meaning else config.EMBEDDING_MODEL_NAME,
+            "meaning_start_nodes": config.MEANING_START_NODES,
+            "meaning_start_minimum_similarity": config.MEANING_START_MINIMUM_SIMILARITY,
+        },
+        "number_of_questions": len(reach_rows),
+        "reach_summary": reach_summary,
+        "table": table_rows,
+        "read_hit_by_type": by_type_table,
+        "read_hit_by_time_gap": by_gap_table,
+        "reach_rows": reach_rows,
+        "rows": rows_per_rung,
+    })
+    print()
+    print(f"  Saved: {config.show_path(results_path)}")
+
+
+def run_ladder_part(graph, turns, questions, results_file_name, arguments):
+    """Part 8: the search ladder on one saved graph (Stage 5 result, with the Stage 5b rungs and checks).
 
     Args:
         graph (dict): The saved graph.
@@ -1502,109 +1899,19 @@ def run_ladder_part(graph, turns, questions, results_file_name, arguments):
         run_ladder_part(graph, turns, conversation["questions"], "locomo_conversation1_629turns", arguments)
     """
     print_title("Part 8: search comparison ladder (Stage 5)")
-    print(
-        f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
-        f"| graph note scoring: {arguments.note_scoring} | turns: {arguments.turn_choice}, window {arguments.window} "
-        f"| note budget: {config.SEARCH_NOTES_TOKEN_BUDGET} tokens"
-    )
+    print(f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes")
 
     if questions is None:
         print("  No questions for this source.")
         return
 
-    # Step 1: the questions that can be scored.
+    # The questions that can be scored (evidence known, inside the graph's turns).
     kept_questions, skipped_counts = choose_search_questions(questions, turns, arguments.questions)
     print(f"  Questions: {len(kept_questions)} searched")
     if len(kept_questions) == 0:
         return
 
-    speaker_names = find_speaker_names(turns)
-    turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
-    ladder_searches = make_ladder_searches(graph, arguments)
-
-    # Step 2: every rung, every question.
-    rows_per_rung = {}
-    for rung_name, search_object in ladder_searches:
-        rows = []
-        for question in tqdm(kept_questions, desc=f"  {rung_name:<30}", unit="question"):
-            search_result = search_object.search(question["question"], speaker_names)
-            turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
-            evidence_check = check_evidence(question, search_result, turn_choice)
-            rows.append({
-                "question_id": question["question_id"],
-                "question_type": question["question_type"],
-                "note_turns_hit": evidence_check["note_turns_hit"],
-                "any_hit": evidence_check["any_hit"],
-                "hit_share": evidence_check["hit_share"],
-                "opened_turns": len(turn_choice["opened_turns"]),
-                "read_turns": len(turn_choice["read_turns"]),
-                "read_tokens": turn_choice["read_tokens"],
-            })
-        rows_per_rung[rung_name] = rows
-
-    # Step 3: the ladder table.
-    print()
-    print(f"    {'Search':<30} {'Note hit':>9} {'Read hit':>9} {'Share':>7} {'Read':>6} {'Tokens':>7}")
-    print(f"    {'-' * 30} {'-' * 9} {'-' * 9} {'-' * 7} {'-' * 6} {'-' * 7}")
-    table_rows = []
-    for rung_name, search_object in ladder_searches:
-        averages = average_search_rows(rows_per_rung[rung_name])
-        averages["search"] = rung_name
-        table_rows.append(averages)
-        print(
-            f"    {rung_name:<30} {averages['note_hit_rate'] * 100:>8.1f}% {averages['read_hit_rate'] * 100:>8.1f}% "
-            f"{averages['average_hit_share'] * 100:>6.1f}% {averages['average_read_turns']:>6.1f} {averages['average_read_tokens']:>7.0f}"
-        )
-
-    # Step 4: read hit by question type (one column per rung).
-    question_types = []
-    for question in kept_questions:
-        if str(question["question_type"]) not in question_types:
-            question_types.append(str(question["question_type"]))
-    question_types.sort()
-
-    print()
-    print("  Read hit by question type (columns = rung numbers above):")
-    header = f"    {'Type':<20} {'Questions':>9}"
-    for rung_number in range(1, len(ladder_searches) + 1):
-        header = header + f" {rung_number:>7}"
-    print(header)
-    print(f"    {'-' * 20} {'-' * 9}" + f" {'-' * 7}" * len(ladder_searches))
-
-    by_type_table = {}
-    for question_type in question_types:
-        line = ""
-        by_type_table[question_type] = {}
-        number_of_questions = 0
-        for rung_name, search_object in ladder_searches:
-            type_rows = []
-            for row in rows_per_rung[rung_name]:
-                if str(row["question_type"]) == question_type:
-                    type_rows.append(row)
-            number_of_questions = len(type_rows)
-            averages = average_search_rows(type_rows)
-            by_type_table[question_type][rung_name] = averages["read_hit_rate"]
-            line = line + f" {averages['read_hit_rate'] * 100:>6.1f}%"
-        print(f"    {shorten(question_type, 20):<20} {number_of_questions:>9}" + line)
-
-    # Step 5: save.
-    results_path = config.GRAPH_RESULTS_FOLDER / (
-        f"ladder_{results_file_name}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}.json"
-    )
-    save_json_file(results_path, {
-        "settings": {
-            "note_scoring": arguments.note_scoring,
-            "turn_choice": arguments.turn_choice,
-            "window": arguments.window,
-            "max_opened_turns": arguments.max_opened_turns,
-            "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
-        },
-        "number_of_questions": len(kept_questions),
-        "table": table_rows,
-        "read_hit_by_type": by_type_table,
-    })
-    print()
-    print(f"  Saved: {config.show_path(results_path)}")
+    run_ladder_on_graphs([(graph, turns, kept_questions)], 1, results_file_name, arguments)
 
 
 # ------------------------------------------------------------------
@@ -2389,151 +2696,55 @@ def find_base_checked_notes_path(base_conversation_id, arguments):
     raise ValueError(f"{base_conversation_id} is not in the LoCoMo development split.")
 
 
-def time_gap_group(time_gap_days):
-    """Put a time gap into one of three groups, for the ladder table.
+def make_locomo_plus_graphs(conversations, memory, cue_notes_by_id, arguments):
+    """Make each LoCoMo-Plus sample's graph, one at a time, for the ladder.
+
+    This is a "generator": each time the ladder asks for the next sample, the
+    sample's graph is built and handed over (with "yield"), so the 200 graphs
+    never sit in memory together.
 
     Args:
-        time_gap_days (int): Days between the cue and the trigger (from the loader).
+        conversations (list of dict): The samples whose cue notes are made.
+        memory (LocomoPlusMemory): Builds each sample's notes.
+        cue_notes_by_id (dict): {sample id: cue notes}.
+        arguments (argparse.Namespace): The graph settings (link_weight_counts,
+            half_life_days, old_note_factor).
 
-    Returns:
-        str: "0-30 days", "31-90 days" or "91+ days". Gaps with no number
-            ("several months") count as 0 days in LoCoMo-Plus, so they are in the first group.
-
-    Example:
-        time_gap_group(60)  # -> "31-90 days"
+    Yields:
+        tuple: (graph, turns, questions) for one sample.
     """
-    if time_gap_days <= 30:
-        return "0-30 days"
-    if time_gap_days <= 90:
-        return "31-90 days"
-    return "91+ days"
+    graph_builder = GraphBuilder(
+        verbose=False,
+        link_weight_counts=arguments.link_weight_counts,
+        fade_half_life_days=arguments.half_life_days,
+        old_note_factor=arguments.old_note_factor,
+    )
 
-
-def choose_recent_turns(turns, number_of_turns):
-    """The "no search" reference: read only the last turns before the trigger.
-
-    This is what a plain chat model with a short memory sees. If the cue is among
-    these turns, any method finds it for free.
-
-    Args:
-        turns (list of dict): The sample's turns (the trigger is not one of them).
-        number_of_turns (int): How many of the last turns are read.
-
-    Returns:
-        dict: The same keys as TurnScorer.choose_turns uses here: opened_turns
-            (empty), read_turns and read_tokens.
-
-    Example:
-        choose_recent_turns(turns, 55)["read_turns"]  # -> [576, 577, ..., 630]
-    """
-    recent_turns = turns[-number_of_turns:]
-
-    read_turns = []
-    read_tokens = 0
-    for turn in recent_turns:
-        read_turns.append(turn["turn_number"])
-        # Same estimate as TurnScorer: about 4 characters per token.
-        read_tokens = read_tokens + len(str(turn["text"])) // 4 + 1
-
-    return {"opened_turns": [], "read_turns": read_turns, "read_tokens": read_tokens}
-
-
-def make_locomo_plus_row(question, search_result, turn_choice, cue_has_notes):
-    """One ladder row for one sample and one search.
-
-    Args:
-        question (dict): The sample's question (the trigger).
-        search_result (dict): From the search (needs picked_notes).
-        turn_choice (dict): From TurnScorer.choose_turns or choose_recent_turns.
-        cue_has_notes (bool): True if the cue made at least one note.
-
-    Returns:
-        dict: The row (the same keys as the LoCoMo ladder, plus relation type,
-            time-gap group and cue_has_notes).
-    """
-    evidence_check = check_evidence(question, search_result, turn_choice)
-    row = {
-        "question_id": question["question_id"],
-        "question_type": question["question_type"],
-        "time_gap_group": time_gap_group(question["time_gap_days"]),
-        "cue_has_notes": cue_has_notes,
-        "note_turns_hit": evidence_check["note_turns_hit"],
-        "any_hit": evidence_check["any_hit"],
-        "hit_share": evidence_check["hit_share"],
-        "opened_turns": len(turn_choice["opened_turns"]),
-        "read_turns": len(turn_choice["read_turns"]),
-        "read_tokens": turn_choice["read_tokens"],
-    }
-    return row
-
-
-def print_locomo_plus_group_table(rows_per_rung, rung_names, group_key, title):
-    """Print the read hit of every rung for each group (relation type or time gap).
-
-    Args:
-        rows_per_rung (dict): {rung name: list of rows}.
-        rung_names (list of str): The rungs, in table order (columns 0, 1, 2, ...).
-        group_key (str): "question_type" or "time_gap_group".
-        title (str): The line printed above the table.
-
-    Returns:
-        dict: {group: {rung name: read hit rate}}, for saving.
-    """
-    first_rows = rows_per_rung[rung_names[0]]
-    groups = []
-    for row in first_rows:
-        if row[group_key] not in groups:
-            groups.append(row[group_key])
-    groups.sort()
-
-    print()
-    print(f"  {title} (columns = rung numbers above):")
-    header = f"    {'Group':<14} {'Samples':>7}"
-    for rung_name in rung_names:
-        rung_number = rung_name.split(" ")[0]
-        header = header + f" {rung_number:>7}"
-    print(header)
-    print(f"    {'-' * 14} {'-' * 7}" + f" {'-' * 7}" * len(rung_names))
-
-    table = {}
-    for group in groups:
-        table[group] = {}
-        line = ""
-        number_of_samples = 0
-        for rung_name in rung_names:
-            group_rows = []
-            for row in rows_per_rung[rung_name]:
-                if row[group_key] == group:
-                    group_rows.append(row)
-            number_of_samples = len(group_rows)
-            averages = average_search_rows(group_rows)
-            table[group][rung_name] = averages["read_hit_rate"]
-            line = line + f" {averages['read_hit_rate'] * 100:>6.1f}%"
-        print(f"    {group:<14} {number_of_samples:>7}" + line)
-    return table
+    for conversation in conversations:
+        cue_notes = cue_notes_by_id[conversation["conversation_id"]]
+        notes = memory.build_notes(conversation, cue_notes)
+        graph = graph_builder.build_graph(notes)
+        yield graph, conversation["turns"], conversation["questions"]
 
 
 def run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments):
-    """Ladder on LoCoMo-Plus: does each search find the cue turns of the trigger? (no model calls)
+    """The ladder on LoCoMo-Plus: does each search reach the old cue? (no Groq calls)
 
-    For every sample: base notes moved + cue notes -> graph -> every search ->
-    which turns are read -> were the cue turns read? Rung 0 reads only the last
-    turns (no search), as a reference.
+    Each sample has its own graph (base notes moved + its cue notes); the
+    ladder itself is the same one every source uses (run_ladder_on_graphs).
 
     Args:
         conversations (list of dict): The LoCoMo-Plus samples of the split.
         memory (LocomoPlusMemory): Builds each sample's notes.
         cue_notes_by_id (dict): {sample id: cue notes} (from --part notes).
-        arguments (argparse.Namespace): The terminal settings (note_scoring,
-            turn_choice, window, max_opened_turns, link_weight_counts,
-            half_life_days, old_note_factor, split, verbose).
+        arguments (argparse.Namespace): The terminal settings.
 
     Returns:
         None. The tables are printed and saved.
     """
-    print_title("Stage 5b ladder: does the search find the old cue? (LoCoMo-Plus)")
+    print_title("Stage 5b ladder: does the search reach the old cue? (LoCoMo-Plus)")
 
-    # Step 1: only samples whose cue notes are made.
+    # Only samples whose cue notes are made.
     ready_conversations = []
     for conversation in conversations:
         if conversation["conversation_id"] in cue_notes_by_id:
@@ -2543,115 +2754,8 @@ def run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, argument
     if len(ready_conversations) == 0:
         return
 
-    recent_turn_count = arguments.max_opened_turns * (2 * arguments.window + 1)
-    recent_rung_name = f"0 last {recent_turn_count} turns (no search)"
-    print(
-        f"  Settings: graph note scoring {arguments.note_scoring} | turns {arguments.turn_choice}, window {arguments.window}, "
-        f"{arguments.max_opened_turns} opened | note budget {config.SEARCH_NOTES_TOKEN_BUDGET} tokens"
-    )
-
-    graph_builder = GraphBuilder(
-        verbose=False,
-        link_weight_counts=arguments.link_weight_counts,
-        fade_half_life_days=arguments.half_life_days,
-        old_note_factor=arguments.old_note_factor,
-    )
-
-    # Step 2: every sample, every rung.
-    rows_per_rung = {recent_rung_name: []}
-    rung_names = [recent_rung_name]
-    samples_without_cue_notes = 0
-
-    for conversation in tqdm(ready_conversations, desc="  Samples", unit="sample"):
-        question = conversation["questions"][0]
-        turns = conversation["turns"]
-        cue_notes = cue_notes_by_id[conversation["conversation_id"]]
-        cue_has_notes = len(cue_notes) > 0
-        if not cue_has_notes:
-            samples_without_cue_notes = samples_without_cue_notes + 1
-
-        # This sample's graph: moved base notes + cue notes (no model calls).
-        notes = memory.build_notes(conversation, cue_notes)
-        graph = graph_builder.build_graph(notes)
-        speaker_names = find_speaker_names(turns)
-        turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
-
-        # Rung 0: no search, only the last turns.
-        recent_choice = choose_recent_turns(turns, recent_turn_count)
-        rows_per_rung[recent_rung_name].append(
-            make_locomo_plus_row(question, {"picked_notes": []}, recent_choice, cue_has_notes)
-        )
-
-        # Rungs 1 to 7: the Stage 5 searches.
-        for rung_name, search_object in make_ladder_searches(graph, arguments):
-            if rung_name not in rows_per_rung:
-                rows_per_rung[rung_name] = []
-                rung_names.append(rung_name)
-
-            search_result = search_object.search(question["question"], speaker_names)
-            turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
-            rows_per_rung[rung_name].append(
-                make_locomo_plus_row(question, search_result, turn_choice, cue_has_notes)
-            )
-
-    # Step 3: the main table. "Read hit*" counts only samples whose cue made notes
-    # (a cue with no notes cannot be found through the notes at all).
-    print()
-    print(f"  Samples whose cue made no notes: {samples_without_cue_notes} of {len(ready_conversations)}")
-    print()
-    print(f"    {'Search':<34} {'Note hit':>9} {'Read hit':>9} {'Read hit*':>10} {'Read':>6} {'Tokens':>7}")
-    print(f"    {'-' * 34} {'-' * 9} {'-' * 9} {'-' * 10} {'-' * 6} {'-' * 7}")
-
-    table_rows = []
-    for rung_name in rung_names:
-        rows = rows_per_rung[rung_name]
-        averages = average_search_rows(rows)
-
-        rows_with_cue_notes = []
-        for row in rows:
-            if row["cue_has_notes"]:
-                rows_with_cue_notes.append(row)
-        if len(rows_with_cue_notes) > 0:
-            read_hit_with_cue_notes = average_search_rows(rows_with_cue_notes)["read_hit_rate"]
-        else:
-            read_hit_with_cue_notes = 0.0
-
-        averages["search"] = rung_name
-        averages["read_hit_rate_cue_has_notes"] = read_hit_with_cue_notes
-        table_rows.append(averages)
-
-        print(
-            f"    {rung_name:<34} {averages['note_hit_rate'] * 100:>8.1f}% {averages['read_hit_rate'] * 100:>8.1f}% "
-            f"{read_hit_with_cue_notes * 100:>9.1f}% {averages['average_read_turns']:>6.1f} {averages['average_read_tokens']:>7.0f}"
-        )
-
-    # Step 4: by relation type and by time gap.
-    by_type_table = print_locomo_plus_group_table(rows_per_rung, rung_names, "question_type", "Read hit by relation type")
-    by_gap_table = print_locomo_plus_group_table(rows_per_rung, rung_names, "time_gap_group", "Read hit by time gap")
-
-    # Step 5: save the tables and every row (for later checks by hand).
-    results_path = config.GRAPH_RESULTS_FOLDER / (
-        f"ladder_locomo_plus_{arguments.split}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}.json"
-    )
-    save_json_file(results_path, {
-        "settings": {
-            "split": arguments.split,
-            "note_scoring": arguments.note_scoring,
-            "turn_choice": arguments.turn_choice,
-            "window": arguments.window,
-            "max_opened_turns": arguments.max_opened_turns,
-            "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
-            "recent_turns_read": recent_turn_count,
-        },
-        "number_of_samples": len(ready_conversations),
-        "samples_without_cue_notes": samples_without_cue_notes,
-        "table": table_rows,
-        "read_hit_by_relation_type": by_type_table,
-        "read_hit_by_time_gap": by_gap_table,
-        "rows": rows_per_rung,
-    })
-    print()
-    print(f"  Saved: {config.show_path(results_path)}")
+    graphs_with_questions = make_locomo_plus_graphs(ready_conversations, memory, cue_notes_by_id, arguments)
+    run_ladder_on_graphs(graphs_with_questions, len(ready_conversations), f"locomo_plus_{arguments.split}", arguments)
 
 
 def run_locomo_plus(groq_client, arguments):
@@ -2778,7 +2882,7 @@ def parse_arguments():
              "picture = Part 5 only (HTML page of the saved graph, no model calls); search = Part 6 only "
              "(Stage 4 graph search on the saved graph, no model calls); ask = Part 7 only (type a "
              "question, get the answer, the context and an answer-path picture); ladder = Part 8 only "
-             "(Stage 5: five searches compared, no model calls); answer = Part 9 only (Stage 6: answer "
+             "(Stage 5: every search compared, no model calls); answer = Part 9 only (Stage 6: answer "
              "and judge every question). Not used with "
              "--source longmemeval. (Default: all)",
     )
@@ -2905,7 +3009,9 @@ def parse_arguments():
         help=f"Which search finds the notes (--part search, ask, answer): graph = question words -> "
              f"PageRank; keyword = BM25 over the notes; hybrid_seeded = keyword search's best notes give "
              f"extra starting nodes to the graph; hybrid_merged = hybrid_seeded merged with keyword search "
-             f"by rank. (Default: {config.SEARCH_KIND})",
+             f"by rank; meaning = meaning-based search over the notes (embeddings); graph_meaning = graph "
+             f"search starting from nodes found by words and by meaning; meaning_seeded / meaning_merged = "
+             f"the two hybrids with meaning search instead of keyword search. (Default: {config.SEARCH_KIND})",
     )
     parser.add_argument(
         "--note-scoring",
@@ -2914,6 +3020,12 @@ def parse_arguments():
         help=f"How notes are scored after PageRank: sum = add the node scores (first version); "
              f"skip_speakers = the speakers' nodes add nothing; lift = each node's score divided by its "
              f"usual score, so always-busy nodes stop winning. (Default: {config.SEARCH_NOTE_SCORING})",
+    )
+    parser.add_argument(
+        "--skip-meaning",
+        action="store_true",
+        help="Only with --part ladder: leave out the meaning-based rungs 8 to 11 (for a machine "
+             "without sentence-transformers, or a quick run).",
     )
     parser.add_argument(
         "--no-link-weights",

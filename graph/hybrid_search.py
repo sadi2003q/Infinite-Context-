@@ -27,6 +27,15 @@ The hybrid lets each do what it is good at. No model calls.
         in, added up ("reciprocal rank fusion"), so a note high in both lists
         comes first. Then the best notes are kept until the budget is full.
 
+    "meaning_seeded" and "meaning_merged" (Stage 5b)
+        The same two, but the MEANING-based search (meaning_search.py,
+        embeddings) finds the way in instead of keyword search. This is for
+        new messages that share no words with the old context:
+            new message: "I panic whenever I wake up before sunrise."
+            meaning search's best note: "Nate bought two alarm clocks after
+            his phone alarm failed on the morning of an exam."
+            -> extra starting nodes: nate, alarm clocks
+
 The result has the same shape as GraphSearch.search, so TurnScorer, the trace,
 the answer step and the answer-path picture all work unchanged.
 
@@ -51,13 +60,21 @@ from tqdm import tqdm
 import config
 from graph.flat_search import FlatSearch
 from graph.graph_search import GraphSearch
+from graph.meaning_search import MeaningSearch
 
 
 # Every kind of search that build_search can make.
-SEARCH_KINDS = ["graph", "keyword", "hybrid_seeded", "hybrid_merged"]
+SEARCH_KINDS = [
+    "graph", "keyword", "hybrid_seeded", "hybrid_merged",
+    "meaning", "graph_meaning", "meaning_seeded", "meaning_merged",
+]
 
-# The two hybrid modes.
-HYBRID_MODES = ["hybrid_seeded", "hybrid_merged"]
+# The hybrid modes: keyword search finds the way in ("hybrid_...") or the
+# meaning-based search does ("meaning_...").
+HYBRID_MODES = ["hybrid_seeded", "hybrid_merged", "meaning_seeded", "meaning_merged"]
+
+# The hybrid modes that merge the two lists at the end.
+MERGED_MODES = ["hybrid_merged", "meaning_merged"]
 
 
 def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, use_link_weights=True, verbose=False):
@@ -66,14 +83,15 @@ def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, us
     Args:
         graph (dict): The saved graph.
         search_kind (str): One of SEARCH_KINDS ("graph", "keyword",
-            "hybrid_seeded", "hybrid_merged").
+            "hybrid_seeded", "hybrid_merged", "meaning", "graph_meaning",
+            "meaning_seeded", "meaning_merged"; see config.SEARCH_KIND).
         note_scoring (str): For the graph part: "sum", "skip_speakers" or "lift".
             Default: config.SEARCH_NOTE_SCORING.
         use_link_weights (bool): For the graph part. Default: True.
         verbose (bool): If True, the search prints what every function does.
 
     Returns:
-        GraphSearch, FlatSearch or HybridSearch: Ready to call
+        GraphSearch, FlatSearch, MeaningSearch or HybridSearch: Ready to call
             search(question_text, speaker_names).
 
     Raises:
@@ -89,6 +107,18 @@ def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, us
     if search_kind == "keyword":
         return FlatSearch(graph, verbose=verbose)
 
+    if search_kind == "meaning":
+        return MeaningSearch(graph, verbose=verbose)
+
+    if search_kind == "graph_meaning":
+        return GraphSearch(
+            graph,
+            verbose=verbose,
+            use_link_weights=use_link_weights,
+            note_scoring=note_scoring,
+            start_nodes_by="words_and_meaning",
+        )
+
     if search_kind in HYBRID_MODES:
         return HybridSearch(graph, search_kind, verbose=verbose, use_link_weights=use_link_weights, note_scoring=note_scoring)
 
@@ -100,9 +130,10 @@ class HybridSearch:
 
     Attributes:
         graph (dict): The saved graph.
-        mode (str): "hybrid_seeded" or "hybrid_merged".
+        mode (str): One of HYBRID_MODES.
         verbose (bool): If True, every function prints what it received and returned.
-        flat_search (FlatSearch): The keyword search.
+        seed_search (FlatSearch or MeaningSearch): The search that finds the way in
+            (keyword search for "hybrid_..." modes, meaning search for "meaning_..." modes).
         graph_search (GraphSearch): The graph search.
         seed_notes (int): How many of keyword search's best notes give starting nodes.
         seed_node_weight (float): The starting weight of those nodes.
@@ -129,7 +160,8 @@ class HybridSearch:
 
         Args:
             graph (dict): The saved graph.
-            mode (str): "hybrid_seeded" or "hybrid_merged".
+            mode (str): One of HYBRID_MODES ("hybrid_seeded", "hybrid_merged",
+                "meaning_seeded", "meaning_merged").
             verbose (bool): If True, every function prints what it received and
                 what it returned. Default: False.
             use_link_weights (bool): For the graph search. Default: True.
@@ -168,7 +200,11 @@ class HybridSearch:
         self.merge_constant = merge_constant
         self.notes_token_budget = notes_token_budget
 
-        self.flat_search = FlatSearch(graph, verbose=verbose, notes_token_budget=notes_token_budget)
+        # The search that finds the way in: keyword search or meaning search.
+        if mode.startswith("meaning"):
+            self.seed_search = MeaningSearch(graph, verbose=verbose, notes_token_budget=notes_token_budget)
+        else:
+            self.seed_search = FlatSearch(graph, verbose=verbose, notes_token_budget=notes_token_budget)
         self.graph_search = GraphSearch(
             graph,
             verbose=verbose,
@@ -205,8 +241,8 @@ class HybridSearch:
         """
         self._print("search", f"received question: {question_text}")
 
-        # Step 1: keyword search.
-        keyword_result = self.flat_search.search(question_text, speaker_names)
+        # Step 1: the seed search (keyword search, or meaning search).
+        keyword_result = self.seed_search.search(question_text, speaker_names)
 
         # Step 2: the nodes of its best notes become extra starting nodes.
         seed_nodes = self._collect_seed_nodes(keyword_result["picked_notes"])
@@ -214,15 +250,15 @@ class HybridSearch:
         # Step 3: graph search from the question's nodes plus the seed nodes.
         graph_result = self.graph_search.search(question_text, speaker_names, extra_start_nodes=seed_nodes)
 
-        # hybrid_seeded: the graph search's notes are the result.
-        if self.mode == "hybrid_seeded":
+        # Seeded modes: the graph search's notes are the result.
+        if self.mode not in MERGED_MODES:
             search_result = dict(graph_result)
             search_result["note_scoring"] = f"{self.mode} ({graph_result['note_scoring']})"
             search_result["seed_node_keys"] = list(seed_nodes.keys())
             self._print("search", f"{len(seed_nodes)} seed nodes; {len(search_result['picked_notes'])} notes kept")
             return search_result
 
-        # Step 4 (hybrid_merged): one list from both, by rank.
+        # Step 4 (merged modes): one list from both, by rank.
         merged_notes = self._merge_lists(keyword_result["picked_notes"], graph_result["picked_notes"])
         picked_notes, picked_tokens = self._pick_notes_within_budget(merged_notes)
 

@@ -12,6 +12,12 @@ How one search works, step by step:
          Starting nodes: "melanie", "dog"
        When no node matches, the search starts from the speakers' nodes
        (the "root" of the conversation), or from the most connected node.
+       With start_nodes_by "words_and_meaning" (borrowed idea 4, Stage 5b),
+       the node names most similar in MEANING to the question are added too
+       (embedding model, text_embedder.py), so a question can enter the graph
+       with no shared word:
+         Question: "I panic whenever I wake up before sunrise."
+         Word match: none. Meaning match: "alarm clocks" (0.38), "exam" (0.31)
 
     2. Personalized PageRank. Imagine a walker that starts on a starting node
        and moves along the links again and again. A heavier link is chosen more
@@ -173,6 +179,13 @@ NOTE_SCORING_CHOICES = ["sum", "skip_speakers", "lift"]
 #                search, used as a rung of the Stage 5 comparison ladder)
 SPREAD_CHOICES = ["pagerank", "one_step"]
 
+# The two ways of finding starting nodes:
+#   "words"             - a node starts when its words are in the question (Stage 4)
+#   "words_and_meaning" - the same, plus the node names most similar in meaning
+#                         to the question (config.MEANING_START_NODES of them,
+#                         each at least config.MEANING_START_MINIMUM_SIMILARITY)
+START_NODES_BY_CHOICES = ["words", "words_and_meaning"]
+
 
 class GraphSearch:
     """Finds the notes that best answer a question, by Personalized PageRank over the graph.
@@ -214,6 +227,7 @@ class GraphSearch:
         minimum_match_share=config.SEARCH_MINIMUM_MATCH_SHARE,
         note_scoring=config.SEARCH_NOTE_SCORING,
         spread="pagerank",
+        start_nodes_by="words",
     ):
         """Get the search ready: build the networkx graph and clean every node name once.
 
@@ -235,13 +249,16 @@ class GraphSearch:
                 this file). Default: config.SEARCH_NOTE_SCORING.
             spread (str): "pagerank" or "one_step" (see SPREAD_CHOICES).
                 Default: "pagerank".
+            start_nodes_by (str): "words" or "words_and_meaning" (see
+                START_NODES_BY_CHOICES). Default: "words".
 
         Returns:
             None.
 
         Raises:
             ValueError: If damping, notes_token_budget or minimum_match_share is
-                outside its allowed range, or note_scoring or spread is unknown.
+                outside its allowed range, or note_scoring, spread or
+                start_nodes_by is unknown.
 
         Example:
             graph_search = GraphSearch(graph, verbose=True, use_link_weights=False)
@@ -256,6 +273,8 @@ class GraphSearch:
             raise ValueError(f"note_scoring must be one of {NOTE_SCORING_CHOICES}, not '{note_scoring}'")
         if spread not in SPREAD_CHOICES:
             raise ValueError(f"spread must be one of {SPREAD_CHOICES}, not '{spread}'")
+        if start_nodes_by not in START_NODES_BY_CHOICES:
+            raise ValueError(f"start_nodes_by must be one of {START_NODES_BY_CHOICES}, not '{start_nodes_by}'")
 
         self.graph = graph
         self.verbose = verbose
@@ -265,6 +284,7 @@ class GraphSearch:
         self.minimum_match_share = minimum_match_share
         self.note_scoring = note_scoring
         self.spread = spread
+        self.start_nodes_by = start_nodes_by
 
         # Every note, by its id, so a node's note ids lead straight to the notes.
         self.notes_by_id = {}
@@ -282,6 +302,14 @@ class GraphSearch:
         # The usual score of every node (plain PageRank, no question). Needed
         # only for note_scoring "lift"; made once, the first time it is used.
         self.usual_node_scores = None
+
+        # Meaning-based starting nodes: every node name's meaning vector, made
+        # once (from the embedding cache after the first time).
+        self.text_embedder = None
+        self.node_keys_in_order = []
+        self.node_vectors = []
+        if start_nodes_by == "words_and_meaning":
+            self._prepare_node_vectors()
 
     # ==================================================================
     # PUBLIC FUNCTIONS
@@ -335,8 +363,14 @@ class GraphSearch:
         """
         self._print("search", f"received question: {question_text}")
 
-        # Step 1: where the walk starts.
+        # Step 1: where the walk starts (words, and meaning if switched on).
         start_nodes = self._find_start_nodes(question_text)
+        if self.start_nodes_by == "words_and_meaning":
+            meaning_start_nodes = self._find_meaning_start_nodes(question_text)
+            for node_key in meaning_start_nodes:
+                meaning_weight = meaning_start_nodes[node_key]
+                if node_key not in start_nodes or start_nodes[node_key] < meaning_weight:
+                    start_nodes[node_key] = meaning_weight
 
         # Extra starting nodes (hybrid search), keeping the higher weight.
         if extra_start_nodes is not None:
@@ -495,6 +529,60 @@ class GraphSearch:
 
         self._print("_find_start_nodes", f"question words {question_words} -> start nodes {start_nodes}")
         return start_nodes
+
+    def _prepare_node_vectors(self):
+        """Turn every node name into a meaning vector, once (for meaning-based starting nodes).
+
+        Args:
+            None. Uses self.graph["nodes"].
+
+        Returns:
+            None. Sets self.text_embedder, self.node_keys_in_order and self.node_vectors.
+        """
+        # Imported here so the word-only search never needs the embedding library.
+        from graph.text_embedder import get_text_embedder
+
+        self.text_embedder = get_text_embedder()
+        self.node_keys_in_order = list(self.graph["nodes"].keys())
+        self.node_vectors = self.text_embedder.embed_texts(self.node_keys_in_order)
+        self._print("_prepare_node_vectors", f"{len(self.node_vectors)} node names turned into vectors")
+
+    def _find_meaning_start_nodes(self, question_text):
+        """Find the node names most similar in meaning to the question (borrowed idea 4).
+
+        Keeps at most config.MEANING_START_NODES nodes, each with a similarity of
+        at least config.MEANING_START_MINIMUM_SIMILARITY. The starting weight is
+        the similarity (always below 1, so an exact word match weighs more).
+
+        Args:
+            question_text (str): The question.
+
+        Returns:
+            dict: {node key: starting weight}. Can be empty.
+
+        Example:
+            self._find_meaning_start_nodes("I panic when I wake before sunrise.")
+            # -> {"alarm clocks": 0.38, "exam": 0.31}
+        """
+        question_vector = self.text_embedder.embed_text(question_text)
+
+        # Similarity of every node name to the question.
+        scored_nodes = []
+        for node_key, node_vector in zip(self.node_keys_in_order, self.node_vectors):
+            node_similarity = self.text_embedder.similarity(question_vector, node_vector)
+            if node_similarity >= config.MEANING_START_MINIMUM_SIMILARITY:
+                scored_nodes.append((node_key, node_similarity))
+
+        # The most similar first; keep the first few.
+        scored_nodes.sort(key=lambda scored_node: scored_node[1], reverse=True)
+        scored_nodes = scored_nodes[:config.MEANING_START_NODES]
+
+        meaning_start_nodes = {}
+        for node_key, node_similarity in scored_nodes:
+            meaning_start_nodes[node_key] = round(node_similarity, 4)
+
+        self._print("_find_meaning_start_nodes", f"meaning start nodes {meaning_start_nodes}")
+        return meaning_start_nodes
 
     def _fallback_start_nodes(self, speaker_names):
         """Choose starting nodes when no node matched the question: the speakers, else the most connected node.

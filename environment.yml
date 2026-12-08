@@ -54,6 +54,12 @@ dependencies:
       - numpy>=1.26
       - scipy>=1.11
 
+      # ---------------- Phase 3, Stage 5b ----------------
+      # Embedding model library: turns texts into numbers so texts with similar
+      # meaning can be found (meaning-based search, borrowed idea 4).
+      # It also installs PyTorch, which runs the model on CPU, Apple GPU or CUDA.
+      - sentence-transformers>=3.0
+
       # ---------------- Later phases ----------------
       # New libraries are added here when a stage needs them
       # (for example rank_bm25, sentence-transformers).

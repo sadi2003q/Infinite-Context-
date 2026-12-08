@@ -409,6 +409,13 @@ SEARCH_NOTE_SCORING = "lift"
 #                      for the graph search
 #   "hybrid_merged"  - hybrid_seeded, then its notes and the keyword search's
 #                      notes are merged into one list by rank
+#   "meaning"        - meaning-based search over the notes (embeddings), no graph
+#   "graph_meaning"  - graph search whose starting nodes are found by words AND
+#                      by meaning (node names similar in meaning to the question)
+#   "meaning_seeded" - like hybrid_seeded, but the meaning-based search's best
+#                      notes give the extra starting nodes
+#   "meaning_merged" - meaning_seeded, then merged with the meaning-based
+#                      search's notes by rank
 # Stage 5 ladder (LoCoMo development conversation 1, window 5): keyword 77.4%
 # read hit, graph 53.3%.
 SEARCH_KIND = "graph"
@@ -423,6 +430,30 @@ HYBRID_SEED_NODE_WEIGHT = 0.5
 # adds 1 / (HYBRID_MERGE_CONSTANT + r). 60 is the usual value ("reciprocal rank
 # fusion"); a bigger number makes ranks matter less.
 HYBRID_MERGE_CONSTANT = 60
+
+# Meaning-based search (borrowed idea 4, brought forward to Stage 5b;
+# graph/text_embedder.py, graph/meaning_search.py, graph/graph_search.py).
+# Word matching cannot link "I'm overwhelmed by a project" to an old note
+# "Nate learned to say no to extra work": they share no words. An embedding
+# model turns each text into a list of numbers so that texts with similar
+# MEANING get similar numbers; "similarity" (from -1 to 1) compares two texts.
+# The model is small (about 90 MB), free, and runs on the Mac, the Ubuntu server
+# and Kaggle (CPU or GPU). It is downloaded once from Hugging Face on first use.
+EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+# How many texts the embedding model reads at once (bigger = faster, more memory).
+EMBEDDING_BATCH_SIZE = 64
+
+# Every text's numbers are saved here, so the same note or node name is never
+# turned into numbers twice (one file per embedding model).
+EMBEDDING_CACHE_FOLDER = GRAPH_RESULTS_FOLDER / "embedding_cache"
+
+# Graph search with meaning-based starting nodes: the node names most similar in
+# meaning to the question become extra starting nodes (next to the nodes whose
+# words match the question exactly). At most this many, each at least this similar.
+# Their starting weight is their similarity.
+MEANING_START_NODES = 5
+MEANING_START_MINIMUM_SIMILARITY = 0.3
 
 # How the raw turns are chosen after the notes are picked (graph/turn_scorer.py):
 #   "note_order"   - open the turns of the best notes, best note first
