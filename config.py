@@ -416,6 +416,10 @@ SEARCH_NOTE_SCORING = "lift"
 #                      notes give the extra starting nodes
 #   "meaning_merged" - meaning_seeded, then merged with the meaning-based
 #                      search's notes by rank
+#   "graph_rerank"   - design 1: the name graph re-ranks the meaning search's best notes
+#   "meaning_links"  - design 2: walk a graph of notes linked by meaning, from
+#                      the meaning search's best notes
+#   "meaning_and_name_links" - design 2, with notes also linked by shared topic names
 # Stage 5 ladder (LoCoMo development conversation 1, window 5): keyword 77.4%
 # read hit, graph 53.3%.
 SEARCH_KIND = "graph"
@@ -454,6 +458,37 @@ EMBEDDING_CACHE_FOLDER = GRAPH_RESULTS_FOLDER / "embedding_cache"
 # Their starting weight is their similarity.
 MEANING_START_NODES = 5
 MEANING_START_MINIMUM_SIMILARITY = 0.3
+
+# Merging meaning search with the graph (Stage 5b). Both designs keep the meaning
+# search's order as the base, and add a graph bonus:
+#     final score = meaning similarity + weight x (graph score / best graph score)
+# so the graph can lift a note, but the meaning search still leads.
+#
+# Design 1, "graph_rerank" (graph/graph_rerank_search.py): the meaning search's
+# best notes are re-ranked by the NAME graph. Their topic nodes start a
+# Personalized PageRank; a note's graph score is the highest lift of its topic
+# nodes (notes backed by other good candidates rise, lonely look-alikes fall).
+RERANK_CANDIDATE_NOTES = 30
+RERANK_GRAPH_WEIGHT = 0.2
+
+# Design 2, "meaning_links" (graph/meaning_link_search.py): a graph whose dots are
+# NOTES. Each note is linked to its most similar notes in meaning (no model
+# calls, only the embedding model). The walk starts from the meaning search's
+# best notes and takes a few short steps, so it can reach a note linked only
+# through a note in between. Links do not fade with time.
+MEANING_LINKS_PER_NOTE = 5
+MEANING_LINK_MINIMUM_SIMILARITY = 0.4
+MEANING_LINK_SEED_NOTES = 5
+# Chance the walker takes another step (0.5 = mostly one or two steps).
+MEANING_LINK_DAMPING = 0.5
+MEANING_LINK_WALK_WEIGHT = 0.2
+
+# Design 2 with name links too, "meaning_and_name_links": two notes are also
+# linked when they mention the same topic node. Nodes mentioned by more than
+# NAME_LINK_MAX_NOTES_PER_NODE notes (the speakers, very common words) make no
+# links, because they connect everything and mean nothing.
+NAME_LINK_WEIGHT = 0.5
+NAME_LINK_MAX_NOTES_PER_NODE = 20
 
 # How the raw turns are chosen after the notes are picked (graph/turn_scorer.py):
 #   "note_order"   - open the turns of the best notes, best note first

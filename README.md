@@ -233,7 +233,7 @@ The first two commands download LoCoMo-Plus and make its split (200 development,
 201 test samples). `--part notes` makes notes for the cue turns only (about 2 helper
 calls per sample; conv-42's saved notes are reused). `--part ladder` makes no model calls.
 
-The ladder (any source) also has meaning-based rungs 8 to 11: a small local embedding
+The ladder (any source) also has meaning-based rungs 8 to 14: a small local embedding
 model (`sentence-transformers/all-MiniLM-L6-v2`, no API keys) finds notes and starting
 nodes by meaning, not only by shared words. It needs one new library:
 
@@ -241,7 +241,11 @@ nodes by meaning, not only by shared words. It needs one new library:
 conda env update -f environment.yml --prune
 ```
 
-Add `--skip-meaning` to run the ladder without those rungs. The ladder table separates
+Rungs 12 to 14 merge the meaning search with a graph: 12 = the name graph re-ranks the
+meaning search's best notes; 13 = a short walk over notes linked by meaning; 14 = the same
+walk with shared-topic links too.
+
+Add `--skip-meaning` to run the ladder without rungs 8 to 14. The ladder table separates
 "Opened" hits (the search pointed at the evidence turn) from "Window" hits (the evidence
 was read only because it sits next to an opened turn).
 

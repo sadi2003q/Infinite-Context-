@@ -60,6 +60,8 @@ from tqdm import tqdm
 import config
 from graph.flat_search import FlatSearch
 from graph.graph_search import GraphSearch
+from graph.graph_rerank_search import GraphRerankSearch
+from graph.meaning_link_search import MeaningLinkSearch
 from graph.meaning_search import MeaningSearch
 
 
@@ -67,6 +69,7 @@ from graph.meaning_search import MeaningSearch
 SEARCH_KINDS = [
     "graph", "keyword", "hybrid_seeded", "hybrid_merged",
     "meaning", "graph_meaning", "meaning_seeded", "meaning_merged",
+    "graph_rerank", "meaning_links", "meaning_and_name_links",
 ]
 
 # The hybrid modes: keyword search finds the way in ("hybrid_...") or the
@@ -84,14 +87,16 @@ def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, us
         graph (dict): The saved graph.
         search_kind (str): One of SEARCH_KINDS ("graph", "keyword",
             "hybrid_seeded", "hybrid_merged", "meaning", "graph_meaning",
-            "meaning_seeded", "meaning_merged"; see config.SEARCH_KIND).
+            "meaning_seeded", "meaning_merged", "graph_rerank", "meaning_links",
+            "meaning_and_name_links"; see config.SEARCH_KIND).
         note_scoring (str): For the graph part: "sum", "skip_speakers" or "lift".
             Default: config.SEARCH_NOTE_SCORING.
         use_link_weights (bool): For the graph part. Default: True.
         verbose (bool): If True, the search prints what every function does.
 
     Returns:
-        GraphSearch, FlatSearch, MeaningSearch or HybridSearch: Ready to call
+        GraphSearch, FlatSearch, MeaningSearch, GraphRerankSearch,
+        MeaningLinkSearch or HybridSearch: Ready to call
             search(question_text, speaker_names).
 
     Raises:
@@ -118,6 +123,15 @@ def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, us
             note_scoring=note_scoring,
             start_nodes_by="words_and_meaning",
         )
+
+    if search_kind == "graph_rerank":
+        return GraphRerankSearch(graph, verbose=verbose, use_link_weights=use_link_weights)
+
+    if search_kind == "meaning_links":
+        return MeaningLinkSearch(graph, verbose=verbose, use_name_links=False)
+
+    if search_kind == "meaning_and_name_links":
+        return MeaningLinkSearch(graph, verbose=verbose, use_name_links=True)
 
     if search_kind in HYBRID_MODES:
         return HybridSearch(graph, search_kind, verbose=verbose, use_link_weights=use_link_weights, note_scoring=note_scoring)

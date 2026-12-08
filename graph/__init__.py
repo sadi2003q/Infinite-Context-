@@ -14,6 +14,8 @@ One file for one job:
     hybrid_search.py          - Stage 5: keyword (or meaning) search seeds the graph search, optional merged lists (class HybridSearch, build_search)
     text_embedder.py          - Stage 5b: texts -> meaning vectors with a small local model, cached (class TextEmbedder)
     meaning_search.py         - Stage 5b: meaning-based search over the notes, no graph (class MeaningSearch)
+    graph_rerank_search.py    - Stage 5b merge design 1: the name graph re-ranks the meaning search's best notes (class GraphRerankSearch)
+    meaning_link_search.py    - Stage 5b merge design 2: walk over notes linked by meaning (class MeaningLinkSearch)
     locomo_plus_memory.py     - Stage 5b: LoCoMo-Plus memory = saved conv-42 notes moved + cue notes (class LocomoPlusMemory)
     answer_tester.py          - Stage 6: answer and judge every question, resumable (class AnswerTester)
     graph_answerer.py         - Stage 4 try-out: search result -> context -> answer from the main model (class GraphAnswerer)

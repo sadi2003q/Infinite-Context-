@@ -140,6 +140,8 @@ from graph.hybrid_search import HybridSearch
 from graph.hybrid_search import build_search
 from graph.locomo_plus_memory import LocomoPlusMemory
 from graph.meaning_search import MeaningSearch
+from graph.graph_rerank_search import GraphRerankSearch
+from graph.meaning_link_search import MeaningLinkSearch
 from graph.graph_answerer import GraphAnswerer
 from graph.graph_search import GraphSearch
 from graph.graph_search import NOTE_SCORING_CHOICES
@@ -1455,8 +1457,11 @@ def make_ladder_searches(graph, arguments):
     """Make the searches of the ladder, simplest first.
 
     Rungs 1 to 7 are the Stage 5 ladder (word-based). Rungs 8 to 11 are the
-    Stage 5b meaning-based searches (embedding model, borrowed idea 4); they are
-    left out with --skip-meaning. Every graph rung uses the same note scoring
+    Stage 5b meaning-based searches (embedding model, borrowed idea 4). Rungs 12
+    to 14 merge the meaning search with a graph: 12 = the name graph re-ranks the
+    meaning search's best notes (design 1); 13 = a walk over notes linked by
+    meaning (design 2); 14 = the same walk with shared-topic links too. Rungs 8
+    to 14 are left out with --skip-meaning. Every graph rung uses the same note scoring
     (--note-scoring), so the only differences between rungs are the ones named.
 
     Args:
@@ -1488,7 +1493,7 @@ def make_ladder_searches(graph, arguments):
             graph, "hybrid_merged", verbose=arguments.verbose, note_scoring=arguments.note_scoring)),
     ]
 
-    # Rungs 8 to 11: meaning-based (needs sentence-transformers).
+    # Rungs 8 to 14: meaning-based (needs sentence-transformers).
     if not arguments.skip_meaning:
         ladder_searches.append(("8 meaning search (no graph)", MeaningSearch(graph, verbose=arguments.verbose)))
         ladder_searches.append(("9 graph, words + meaning start", GraphSearch(
@@ -1498,6 +1503,14 @@ def make_ladder_searches(graph, arguments):
             graph, "meaning_seeded", verbose=arguments.verbose, note_scoring=arguments.note_scoring)))
         ladder_searches.append(("11 hybrid: meaning seeds + merged", HybridSearch(
             graph, "meaning_merged", verbose=arguments.verbose, note_scoring=arguments.note_scoring)))
+
+        # Rungs 12 to 14: meaning search merged with a graph (Stage 5b merge designs).
+        ladder_searches.append(("12 meaning + name-graph re-rank", GraphRerankSearch(
+            graph, verbose=arguments.verbose)))
+        ladder_searches.append(("13 meaning + meaning-link walk", MeaningLinkSearch(
+            graph, verbose=arguments.verbose, use_name_links=False)))
+        ladder_searches.append(("14 meaning + meaning/name walk", MeaningLinkSearch(
+            graph, verbose=arguments.verbose, use_name_links=True)))
 
     return ladder_searches
 
@@ -3011,7 +3024,9 @@ def parse_arguments():
              f"extra starting nodes to the graph; hybrid_merged = hybrid_seeded merged with keyword search "
              f"by rank; meaning = meaning-based search over the notes (embeddings); graph_meaning = graph "
              f"search starting from nodes found by words and by meaning; meaning_seeded / meaning_merged = "
-             f"the two hybrids with meaning search instead of keyword search. (Default: {config.SEARCH_KIND})",
+             f"the two hybrids with meaning search instead of keyword search; graph_rerank = the name graph "
+             f"re-ranks the meaning search's best notes; meaning_links = a walk over notes linked by meaning; "
+             f"meaning_and_name_links = the same walk with shared-topic links too. (Default: {config.SEARCH_KIND})",
     )
     parser.add_argument(
         "--note-scoring",
@@ -3024,7 +3039,7 @@ def parse_arguments():
     parser.add_argument(
         "--skip-meaning",
         action="store_true",
-        help="Only with --part ladder: leave out the meaning-based rungs 8 to 11 (for a machine "
+        help="Only with --part ladder: leave out the meaning-based rungs 8 to 14 (for a machine "
              "without sentence-transformers, or a quick run).",
     )
     parser.add_argument(
