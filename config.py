@@ -525,6 +525,13 @@ MEMORY_ANSWER_MODEL = "main"
 #              so it cannot tell memory apart -> strict is the default.
 REPLY_JUDGE_PROMPT = "strict"
 
+# Stage 6b, re-rank step (--rerank-step): after the search, the helper model reads
+# the opened turns and picks the ones that connect to the new message (at most this
+# many, best first). They are shown first in the reply's memory, and the recall step
+# (--recall-step) sees only them. Reason: the recall step reached 75% "used" with the
+# cue alone but only 53.7% when the cue sat among 25 opened turns.
+RERANK_STEP_TOP_TURNS = 3
+
 # Stage 6, the answer test (python -m graph.test --part answer): how many runs.
 # The plan asks for 3 runs of every setting.
 ANSWER_TEST_RUNS = 3

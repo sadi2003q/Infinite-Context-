@@ -25,6 +25,9 @@ For each question (2 model calls):
        notice the link itself. With --recall-step, the helper model first
        writes at most two lines on what from the memory connects to the new
        message, and they are added to the reply prompt (one more call).
+       With --rerank-step, the helper model first picks (one more call) the
+       opened turns that connect to the new message; they are shown first, and
+       the recall step sees only them. "Picked" = the cue was among them.
     3. Judge: the judge model reads the evidence turns, the new message and the
        reply (one call). Two prompts (our own wording; --judge-prompt):
          "strict" (default) - yes only if the reply uses a specific detail of the
@@ -59,6 +62,7 @@ Private functions (start with "_"): small steps used inside the class.
 """
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -107,6 +111,32 @@ NEW MESSAGE ({date}) from {speaker}:
 {message}
 
 Your reply as {responder}:"""
+
+
+# ------------------------------------------------------------------
+# The optional re-rank step (--rerank-step)
+# ------------------------------------------------------------------
+# The recall step works with the cue alone (75% used) but is misled when the cue
+# is one of 25 opened turns (53.7%). So the helper model first picks, from the
+# opened turns, the few that connect to the new message; they go first.
+RERANK_SYSTEM_PROMPT = """You help a person remember. You read numbered EARLIER MESSAGES from
+their conversations with a friend, and a NEW MESSAGE from that friend.
+
+Pick the earlier messages that connect to the new message, EVEN IF THEY SHARE NO
+WORDS: an earlier event that explains a feeling now, an earlier goal, plan or habit
+the new message touches, an earlier value it goes against, or an earlier state
+that changed. Ignore messages that only share a topic word.
+
+Reply with JSON only: {{"connected": [numbers, best first]}} with at most {top_turns}
+numbers. If none connect, reply {{"connected": []}}."""
+
+RERANK_USER_TEMPLATE = """EARLIER MESSAGES:
+{numbered_turns}
+
+NEW MESSAGE ({date}) from {speaker}:
+{message}
+
+Which earlier messages connect to the new message? JSON only."""
 
 
 # ------------------------------------------------------------------
@@ -329,13 +359,41 @@ class ReplyTester:
         notes_text = self.graph_answerer._format_notes(picked_notes)
         turns_text = self.graph_answerer._format_turns(read_turns, turns)
 
+        # Step 1b (only with the re-rank step): the helper model picks the opened
+        # turns that connect to the new message (one helper call); they go first.
+        chosen_turns = []
+        rerank_input_tokens = 0
+        if self.settings.get("rerank_step", False) and len(read_turns) > 0:
+            chosen_turns, rerank_input_tokens = self._rerank(read_turns, turns, question, speaker)
+            other_turns = []
+            for turn_number in read_turns:
+                if turn_number not in chosen_turns:
+                    other_turns.append(turn_number)
+            turns_text = (
+                "MOST RELATED (chosen from all the turns):\n"
+                + self.graph_answerer._format_turns(chosen_turns, turns)
+                + "\n\nOTHER TURNS:\n"
+                + self.graph_answerer._format_turns(other_turns, turns)
+            )
+
+        evidence_picked = False
+        for evidence_turn in question["evidence_turn_numbers"]:
+            if evidence_turn in chosen_turns:
+                evidence_picked = True
+
         # Step 2a (only with the recall step): the helper model says what from
         # the memory connects to the new message (one helper call).
         recall_text = ""
         recall_input_tokens = 0
         recall_section = ""
         if self.settings.get("recall_step", False):
-            recall_text, recall_input_tokens = self._recall(notes_text, turns_text, question, speaker)
+            # With the re-rank step, the recall step sees only the chosen turns (no notes).
+            recall_notes_text = notes_text
+            recall_turns_text = turns_text
+            if self.settings.get("rerank_step", False):
+                recall_notes_text = "(not shown)"
+                recall_turns_text = self.graph_answerer._format_turns(chosen_turns, turns)
+            recall_text, recall_input_tokens = self._recall(recall_notes_text, recall_turns_text, question, speaker)
             recall_section = RECALL_SECTION_TEMPLATE.format(recall_text=recall_text)
 
         # Step 2b: the reply (one call).
@@ -369,6 +427,9 @@ class ReplyTester:
             "verdict_was_unclear": verdict_was_unclear,
             "evidence_found": evidence_found,
             "evidence_opened": evidence_opened,
+            "evidence_picked": evidence_picked,
+            "chosen_turns": chosen_turns,
+            "rerank_input_tokens": rerank_input_tokens,
             "picked_notes": len(picked_notes),
             "read_turns": read_turns,
             "reply_input_tokens": model_reply.prompt_tokens,
@@ -420,6 +481,7 @@ class ReplyTester:
             "used_rate": self._share(records, "is_used"),
             "found_rate": self._share(records, "evidence_found"),
             "opened_rate": self._share(records, "evidence_opened"),
+            "picked_rate": self._share(records, "evidence_picked"),
             "used_when_opened": {},
             "used_when_not_opened": {},
             "by_type": {},
@@ -654,6 +716,83 @@ class ReplyTester:
         is_used, verdict_was_unclear = read_verdict(judge_reply.text)
         return is_used, verdict_was_unclear, judge_reply.text.strip()[:SAVED_JUDGE_REPLY_CHARACTERS], judge_reply.prompt_tokens
 
+    def _rerank(self, read_turns, turns, question, speaker):
+        """Ask the helper model which opened turns connect to the new message (one call).
+
+        Args:
+            read_turns (list of int): The opened turns.
+            turns (list of dict): The conversation's turns.
+            question (dict): The new message.
+            speaker (str): Who sent it.
+
+        Returns:
+            tuple: (chosen_turn_numbers, input_tokens). At most
+                config.RERANK_STEP_TOP_TURNS turn numbers, best first; only numbers
+                of opened turns are kept. Empty if none connect or the reply is unreadable.
+        """
+        # Number the turns 1, 2, 3, ... so the model can name them simply.
+        turns_by_number = {}
+        for turn in turns:
+            turns_by_number[turn["turn_number"]] = turn
+
+        numbered_lines = []
+        for position, turn_number in enumerate(read_turns, start=1):
+            turn = turns_by_number[turn_number]
+            numbered_lines.append(f"{position}. ({turn['session_date']}) {turn['speaker']}: {turn['text']}")
+
+        system_text = RERANK_SYSTEM_PROMPT.format(top_turns=config.RERANK_STEP_TOP_TURNS)
+        user_text = RERANK_USER_TEMPLATE.format(
+            numbered_turns="\n".join(numbered_lines),
+            date=question.get("question_date", ""),
+            speaker=speaker,
+            message=question["question"],
+        )
+        rerank_reply = self.groq_client.ask_helper_model(make_messages(system_text, user_text))
+
+        # Read the numbers from the JSON (or, if that fails, every number in the reply).
+        chosen_positions = self._read_numbers(rerank_reply.text)
+
+        chosen_turns = []
+        for position in chosen_positions:
+            if position < 1 or position > len(read_turns):
+                continue
+            turn_number = read_turns[position - 1]
+            if turn_number in chosen_turns:
+                continue
+            chosen_turns.append(turn_number)
+            if len(chosen_turns) >= config.RERANK_STEP_TOP_TURNS:
+                break
+
+        return chosen_turns, rerank_reply.prompt_tokens
+
+    def _read_numbers(self, reply_text):
+        """Read the list of numbers from a reply like {"connected": [4, 12]}.
+
+        Args:
+            reply_text (str): The helper model's reply.
+
+        Returns:
+            list of int: The numbers in order. [] if none.
+        """
+        # First try: the JSON between the first "{" and the last "}".
+        start_position = reply_text.find("{")
+        end_position = reply_text.rfind("}")
+        if start_position != -1 and end_position > start_position:
+            try:
+                parsed = json.loads(reply_text[start_position:end_position + 1])
+                numbers = []
+                for value in parsed.get("connected", []):
+                    numbers.append(int(value))
+                return numbers
+            except (ValueError, TypeError, AttributeError):
+                pass
+
+        # Second try: every whole number written in the reply.
+        numbers = []
+        for word in re.findall(r"\d+", reply_text):
+            numbers.append(int(word))
+        return numbers
+
     def _share(self, records, key):
         """Share of records where record[key] is True (0 if there are none).
 
@@ -668,7 +807,8 @@ class ReplyTester:
             return 0.0
         number_true = 0
         for record in records:
-            if record[key]:
+            # Records made before a key existed (for example "evidence_picked") count as False.
+            if record.get(key, False):
                 number_true = number_true + 1
         return number_true / len(records)
 

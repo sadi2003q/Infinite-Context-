@@ -2824,15 +2824,15 @@ def print_reply_summary(summaries, reply_context):
 
     print()
     print(f"  Result (memory given to the replying model: {reply_context})")
-    print(f"    {'Run':<8} {'Questions':>9} {'Found':>7} {'Opened':>7} {'Used':>7} {'Used if opened':>15} {'Used if not':>12}")
-    print(f"    {'-' * 8} {'-' * 9} {'-' * 7} {'-' * 7} {'-' * 7} {'-' * 15} {'-' * 12}")
+    print(f"    {'Run':<8} {'Questions':>9} {'Found':>7} {'Opened':>7} {'Picked':>7} {'Used':>7} {'Used if opened':>15} {'Used if not':>12}")
+    print(f"    {'-' * 8} {'-' * 9} {'-' * 7} {'-' * 7} {'-' * 7} {'-' * 7} {'-' * 15} {'-' * 12}")
 
     for run_number, summary in enumerate(summaries, start=1):
         opened_part = summary["used_when_opened"]
         not_opened_part = summary["used_when_not_opened"]
         print(
             f"    {'run ' + str(run_number):<8} {summary['number_of_questions']:>9} {summary['found_rate'] * 100:>6.1f}% "
-            f"{summary['opened_rate'] * 100:>6.1f}% {summary['used_rate'] * 100:>6.1f}% "
+            f"{summary['opened_rate'] * 100:>6.1f}% {summary.get('picked_rate', 0.0) * 100:>6.1f}% {summary['used_rate'] * 100:>6.1f}% "
             f"{opened_part['used_rate'] * 100:>6.1f}% (n={opened_part['questions']:<3}) "
             f"{not_opened_part['used_rate'] * 100:>5.1f}% (n={not_opened_part['questions']})"
         )
@@ -2892,11 +2892,13 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
     # Added only when switched on, so files made before this option still match their settings.
     if arguments.recall_step:
         settings["recall_step"] = True
+    if arguments.rerank_step:
+        settings["rerank_step"] = True
     print(
         f"  Samples: {len(ready_conversations)} | runs: {arguments.runs} | memory: {settings['reply_context']} "
         f"| search {settings['search']}, {settings['max_opened_turns']} opened, window {settings['window']} "
         f"| reply model {settings['answer_model']} | judge {config.JUDGE_MODEL_NAME} "
-        f"| recall step: {'on' if arguments.recall_step else 'off'}"
+        f"| re-rank step: {'on' if arguments.rerank_step else 'off'} | recall step: {'on' if arguments.recall_step else 'off'}"
     )
 
     # The file name carries the settings that change the result.
@@ -2913,6 +2915,8 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
 
     # Loose-judge files keep their first names; strict-judge files add "_judge-strict".
     # A strict run reuses the replies of the loose run with the same settings (judge only).
+    if arguments.rerank_step:
+        settings_text = settings_text + "_rerank"
     if arguments.recall_step:
         settings_text = settings_text + "_recall"
 
@@ -3233,6 +3237,13 @@ def parse_arguments():
         help="Only with --source locomo_plus --part answer: before replying, the helper model writes "
              "at most two lines on what from the memory connects to the new message; they are added "
              "to the reply prompt (one more helper call per sample).",
+    )
+    parser.add_argument(
+        "--rerank-step",
+        action="store_true",
+        help=f"Only with --source locomo_plus --part answer: after the search, the helper model picks "
+             f"the opened turns that connect to the new message (at most {config.RERANK_STEP_TOP_TURNS}); "
+             f"they are shown first, and the recall step sees only them (one more helper call per sample).",
     )
     parser.add_argument(
         "--show-key-messages",
