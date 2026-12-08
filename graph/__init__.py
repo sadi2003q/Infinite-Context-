@@ -16,6 +16,7 @@ One file for one job:
     meaning_search.py         - Stage 5b: meaning-based search over the notes, no graph (class MeaningSearch)
     graph_rerank_search.py    - Stage 5b merge design 1: the name graph re-ranks the meaning search's best notes (class GraphRerankSearch)
     meaning_link_search.py    - Stage 5b merge design 2: walk over notes linked by meaning (class MeaningLinkSearch)
+    beam_search.py            - Stage 5c: LLM-guided beam over the note graph, Think-on-Graph style (class BeamGraphSearch)
     locomo_plus_memory.py     - Stage 5b: LoCoMo-Plus memory = saved conv-42 notes moved + cue notes (class LocomoPlusMemory)
     answer_tester.py          - Stage 6: answer and judge every question, resumable (class AnswerTester)
     reply_tester.py           - Stage 6b: reply to a new message from memory, judge if the old cue is used (class ReplyTester)

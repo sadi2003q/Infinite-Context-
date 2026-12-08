@@ -420,6 +420,8 @@ SEARCH_NOTE_SCORING = "lift"
 #   "meaning_links"  - design 2: walk a graph of notes linked by meaning, from
 #                      the meaning search's best notes
 #   "meaning_and_name_links" - design 2, with notes also linked by shared topic names
+#   "beam"           - Stage 5c: LLM-guided beam over the note graph from the
+#                      meaning search's best notes (BEAM_STEPS model calls per question)
 # Stage 5 ladder (LoCoMo development conversation 1, window 5): keyword 77.4%
 # read hit, graph 53.3%.
 SEARCH_KIND = "graph"
@@ -489,6 +491,19 @@ MEANING_LINK_WALK_WEIGHT = 0.2
 # links, because they connect everything and mean nothing.
 NAME_LINK_WEIGHT = 0.5
 NAME_LINK_MAX_NOTES_PER_NODE = 20
+
+# Stage 5c: LLM-guided beam search over the note graph (graph/beam_search.py,
+# Think-on-Graph style, the supervisor's idea). Start from the meaning search's
+# best BEAM_START_NOTES notes; at each of BEAM_STEPS steps, the model sees the
+# beam's neighbours (at most BEAM_NEIGHBOURS_PER_NOTE per beam note, strongest
+# links first) and keeps at most BEAM_WIDTH that connect to the new message.
+# Cost: BEAM_STEPS model calls per question.
+BEAM_START_NOTES = 5
+BEAM_STEPS = 2
+BEAM_WIDTH = 3
+BEAM_NEIGHBOURS_PER_NOTE = 8
+# Which model chooses the beam: "helper" (gpt-oss-20b) or "main" (Qwen 27B).
+BEAM_MODEL = "helper"
 
 # How the raw turns are chosen after the notes are picked (graph/turn_scorer.py):
 #   "note_order"   - open the turns of the best notes, best note first

@@ -147,6 +147,7 @@ from graph.locomo_plus_memory import LocomoPlusMemory
 from graph.meaning_search import MeaningSearch
 from graph.graph_rerank_search import GraphRerankSearch
 from graph.meaning_link_search import MeaningLinkSearch
+from graph.beam_search import BeamGraphSearch
 from graph.reply_tester import JUDGE_PROMPT_CHOICES
 from graph.reply_tester import REPLY_CONTEXT_CHOICES
 from graph.reply_tester import ReplyTester
@@ -1461,7 +1462,7 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
 # ------------------------------------------------------------------
 # Part 8: the search comparison ladder (Stage 5, no model calls)
 # ------------------------------------------------------------------
-def make_ladder_searches(graph, arguments):
+def make_ladder_searches(graph, arguments, groq_client=None):
     """Make the searches of the ladder, simplest first.
 
     Rungs 1 to 7 are the Stage 5 ladder (word-based). Rungs 8 to 11 are the
@@ -1519,6 +1520,12 @@ def make_ladder_searches(graph, arguments):
             graph, verbose=arguments.verbose, use_name_links=False)))
         ladder_searches.append(("14 meaning + meaning/name walk", MeaningLinkSearch(
             graph, verbose=arguments.verbose, use_name_links=True)))
+
+    # Rung 15 (only with --beam-rung): LLM-guided beam over the note graph
+    # (Think-on-Graph style). Costs config.BEAM_STEPS model calls per question.
+    if arguments.beam_rung:
+        ladder_searches.append((f"15 beam over note graph ({arguments.beam_model})", BeamGraphSearch(
+            graph, groq_client, model=arguments.beam_model, verbose=arguments.verbose)))
 
     return ladder_searches
 
@@ -1782,7 +1789,7 @@ def print_ladder_group_table(rows_per_rung, rung_names, group_key, title):
     return table
 
 
-def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_name, arguments):
+def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_name, arguments, groq_client=None):
     """The search ladder on any data: every rung, every question; one table of hit rates (no Groq calls).
 
     Works for one graph with many questions (a LoCoMo conversation) and for many
@@ -1798,6 +1805,7 @@ def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_n
         number_of_graphs (int): How many tuples there are (for the progress bar).
         results_file_name (str): Used in the result file name.
         arguments (argparse.Namespace): The terminal settings.
+        groq_client (GroqClient or None): Needed only for the beam rung (--beam-rung).
 
     Returns:
         None. The tables are printed and saved.
@@ -1819,7 +1827,7 @@ def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_n
     for graph, turns, questions in tqdm(graphs_with_questions, total=number_of_graphs, desc="  Graphs", unit="graph", disable=not show_graph_bar):
         speaker_names = find_speaker_names(turns)
         turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
-        ladder_searches = make_ladder_searches(graph, arguments)
+        ladder_searches = make_ladder_searches(graph, arguments, groq_client)
         word_search = GraphSearch(graph, note_scoring=arguments.note_scoring)
 
         for rung_name, search_object in ladder_searches:
@@ -1882,9 +1890,12 @@ def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_n
         embedding_short_name = "no-meaning"
     else:
         embedding_short_name = config.EMBEDDING_MODEL_NAME.split("/")[-1]
+    beam_text = ""
+    if arguments.beam_rung:
+        beam_text = f"_beam-{arguments.beam_model}"
     results_path = config.GRAPH_RESULTS_FOLDER / (
         f"ladder_{results_file_name}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}"
-        f"_opened{arguments.max_opened_turns}_{embedding_short_name}.json"
+        f"_opened{arguments.max_opened_turns}_{embedding_short_name}{beam_text}.json"
     )
     save_json_file(results_path, {
         "settings": {
@@ -1910,7 +1921,7 @@ def run_ladder_on_graphs(graphs_with_questions, number_of_graphs, results_file_n
     print(f"  Saved: {config.show_path(results_path)}")
 
 
-def run_ladder_part(graph, turns, questions, results_file_name, arguments):
+def run_ladder_part(graph, turns, questions, results_file_name, arguments, groq_client=None):
     """Part 8: the search ladder on one saved graph (Stage 5 result, with the Stage 5b rungs and checks).
 
     Args:
@@ -1939,7 +1950,7 @@ def run_ladder_part(graph, turns, questions, results_file_name, arguments):
     if len(kept_questions) == 0:
         return
 
-    run_ladder_on_graphs([(graph, turns, kept_questions)], 1, results_file_name, arguments)
+    run_ladder_on_graphs([(graph, turns, kept_questions)], 1, results_file_name, arguments, groq_client)
 
 
 # ------------------------------------------------------------------
@@ -2220,7 +2231,7 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
         elif arguments.part == "ask":
             run_ask_part(groq_client, graph, turns, questions, results_file_name, arguments)
         elif arguments.part == "ladder":
-            run_ladder_part(graph, turns, questions, results_file_name, arguments)
+            run_ladder_part(graph, turns, questions, results_file_name, arguments, groq_client)
         else:
             run_answer_part(groq_client, graph, turns, questions, results_file_name, arguments)
         return
@@ -2755,7 +2766,7 @@ def make_locomo_plus_graphs(conversations, memory, cue_notes_by_id, arguments):
         yield graph, conversation["turns"], conversation["questions"]
 
 
-def run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments):
+def run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments, groq_client=None):
     """The ladder on LoCoMo-Plus: does each search reach the old cue? (no Groq calls)
 
     Each sample has its own graph (base notes moved + its cue notes); the
@@ -2783,7 +2794,7 @@ def run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, argument
         return
 
     graphs_with_questions = make_locomo_plus_graphs(ready_conversations, memory, cue_notes_by_id, arguments)
-    run_ladder_on_graphs(graphs_with_questions, len(ready_conversations), f"locomo_plus_{arguments.split}", arguments)
+    run_ladder_on_graphs(graphs_with_questions, len(ready_conversations), f"locomo_plus_{arguments.split}", arguments, groq_client)
 
 
 def make_locomo_plus_reply_items(conversations, memory, cue_notes_by_id, arguments):
@@ -2890,6 +2901,8 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
         "embedding_model": config.EMBEDDING_MODEL_NAME,
     }
     # Added only when switched on, so files made before this option still match their settings.
+    if arguments.search == "beam":
+        settings["beam_model"] = arguments.beam_model
     if arguments.recall_step:
         settings["recall_step"] = True
     if arguments.rerank_step:
@@ -2918,6 +2931,8 @@ def run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_
 
     # Loose-judge files keep their first names; strict-judge files add "_judge-strict".
     # A strict run reuses the replies of the loose run with the same settings (judge only).
+    if settings["reply_context"] == "search" and arguments.search == "beam":
+        settings_text = settings_text + f"-{arguments.beam_model}"
     if arguments.rerank_step:
         settings_text = settings_text + "_rerank"
         if arguments.rerank_model != "helper":
@@ -3040,7 +3055,7 @@ def run_locomo_plus(groq_client, arguments):
     # Step 3b: the ladder (no model calls), or step 3c: the reply test (2 calls per sample).
     cue_notes_by_id = memory.load_cue_notes(cue_notes_path)
     if arguments.part == "ladder":
-        run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments)
+        run_locomo_plus_ladder_part(conversations, memory, cue_notes_by_id, arguments, groq_client)
     else:
         run_locomo_plus_reply_part(groq_client, conversations, memory, cue_notes_by_id, arguments)
 
@@ -3217,7 +3232,8 @@ def parse_arguments():
              f"search starting from nodes found by words and by meaning; meaning_seeded / meaning_merged = "
              f"the two hybrids with meaning search instead of keyword search; graph_rerank = the name graph "
              f"re-ranks the meaning search's best notes; meaning_links = a walk over notes linked by meaning; "
-             f"meaning_and_name_links = the same walk with shared-topic links too. (Default: {config.SEARCH_KIND})",
+             f"meaning_and_name_links = the same walk with shared-topic links too; beam = LLM-guided beam over "
+             f"the note graph (Think-on-Graph style, model calls). (Default: {config.SEARCH_KIND})",
     )
     parser.add_argument(
         "--note-scoring",
@@ -3249,6 +3265,19 @@ def parse_arguments():
         help=f"Only with --source locomo_plus --part answer: after the search, the helper model picks "
              f"the opened turns that connect to the new message (at most {config.RERANK_STEP_TOP_TURNS}); "
              f"they are shown first, and the recall step sees only them (one more helper call per sample).",
+    )
+    parser.add_argument(
+        "--beam-rung",
+        action="store_true",
+        help=f"Only with --part ladder: add rung 15, the LLM-guided beam over the note graph "
+             f"(Think-on-Graph style; {config.BEAM_STEPS} model calls per question).",
+    )
+    parser.add_argument(
+        "--beam-model",
+        choices=["helper", "main"],
+        default=config.BEAM_MODEL,
+        help=f"Which model chooses the beam (--beam-rung, or --search beam). helper = gpt-oss-20b; "
+             f"main = Qwen 27B. (Default: {config.BEAM_MODEL})",
     )
     parser.add_argument(
         "--rerank-model",

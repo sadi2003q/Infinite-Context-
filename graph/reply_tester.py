@@ -566,6 +566,8 @@ class ReplyTester:
             note_scoring=self.settings["note_scoring"],
             use_link_weights=self.settings["use_link_weights"],
             verbose=self.verbose,
+            groq_client=self.groq_client,
+            beam_model=self.settings.get("beam_model", config.BEAM_MODEL),
         )
         turn_scorer = TurnScorer(
             graph["notes"],

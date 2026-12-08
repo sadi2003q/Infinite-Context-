@@ -58,6 +58,7 @@ With verbose=True, every function prints what it received and what it returned.
 from tqdm import tqdm
 
 import config
+from graph.beam_search import BeamGraphSearch
 from graph.flat_search import FlatSearch
 from graph.graph_search import GraphSearch
 from graph.graph_rerank_search import GraphRerankSearch
@@ -70,6 +71,7 @@ SEARCH_KINDS = [
     "graph", "keyword", "hybrid_seeded", "hybrid_merged",
     "meaning", "graph_meaning", "meaning_seeded", "meaning_merged",
     "graph_rerank", "meaning_links", "meaning_and_name_links",
+    "beam",
 ]
 
 # The hybrid modes: keyword search finds the way in ("hybrid_...") or the
@@ -80,7 +82,15 @@ HYBRID_MODES = ["hybrid_seeded", "hybrid_merged", "meaning_seeded", "meaning_mer
 MERGED_MODES = ["hybrid_merged", "meaning_merged"]
 
 
-def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, use_link_weights=True, verbose=False):
+def build_search(
+    graph,
+    search_kind,
+    note_scoring=config.SEARCH_NOTE_SCORING,
+    use_link_weights=True,
+    verbose=False,
+    groq_client=None,
+    beam_model=config.BEAM_MODEL,
+):
     """Make one search object of the chosen kind (all have the same search() function).
 
     Args:
@@ -93,6 +103,8 @@ def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, us
             Default: config.SEARCH_NOTE_SCORING.
         use_link_weights (bool): For the graph part. Default: True.
         verbose (bool): If True, the search prints what every function does.
+        groq_client (GroqClient or None): Needed only by "beam" (its choices are model calls).
+        beam_model (str): For "beam": "helper" or "main". Default: config.BEAM_MODEL.
 
     Returns:
         GraphSearch, FlatSearch, MeaningSearch, GraphRerankSearch,
@@ -123,6 +135,9 @@ def build_search(graph, search_kind, note_scoring=config.SEARCH_NOTE_SCORING, us
             note_scoring=note_scoring,
             start_nodes_by="words_and_meaning",
         )
+
+    if search_kind == "beam":
+        return BeamGraphSearch(graph, groq_client, model=beam_model, verbose=verbose)
 
     if search_kind == "graph_rerank":
         return GraphRerankSearch(graph, verbose=verbose, use_link_weights=use_link_weights)
