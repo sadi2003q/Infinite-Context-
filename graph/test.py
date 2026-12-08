@@ -1,5 +1,5 @@
 """
-Test script for the graph memory, Stages 1 to 4.
+Test script for the graph memory, Stages 1 to 6.
 
 The full pipeline, one part after the other:
     Part 1, note extraction (Stage 1): the chat goes in, NoteExtractor makes notes.
@@ -23,6 +23,14 @@ The full pipeline, one part after the other:
             main model answers from what it found (one call), the terminal shows
             the question, the answer and the full context, and an HTML page
             shows the answer's path through the graph.
+    Part 8, ladder (Stage 5): the same questions searched five ways - keyword
+            search (BM25 over the notes), graph one step (unweighted, weighted),
+            graph PageRank (unweighted, weighted) - one table of evidence hit
+            rates (no model calls).
+    Part 9, answer (Stage 6): every question is searched, answered by the main
+            model and judged by the judge model (2 calls per question), for
+            --runs runs; accuracy overall, by type, and with or without the
+            evidence read. Stops and resumes like the Phase 1 scoring run.
 
 Three sources of data:
     --source sample       a small hand-written chat of 8 turns with 2 updates
@@ -51,6 +59,9 @@ Which parts to run (--part):
     search    Part 6 only, on the saved graph (no model calls). Not part of "all".
     ask       Part 7 only, on the saved graph: answers --question "...", or, without
               it, benchmark question --question-index (0 = the first). Not part of "all".
+    ladder    Part 8 only, on the saved graph (no model calls). Not part of "all".
+    answer    Part 9 only, on the saved graph (2 model calls per question per run).
+              Not part of "all".
 
 Run it from the project folder, for example:
 
@@ -100,6 +111,8 @@ from graph.note_extractor import NoteExtractor
 from graph.outdated_note_checker import OutdatedNoteChecker
 from graph.relation_labeler import RelationLabeler
 from graph.answer_path_picture import AnswerPathPicture
+from graph.answer_tester import AnswerTester
+from graph.flat_search import FlatSearch
 from graph.graph_answerer import GraphAnswerer
 from graph.graph_search import GraphSearch
 from graph.graph_search import NOTE_SCORING_CHOICES
@@ -1407,6 +1420,322 @@ def run_ask_part(groq_client, graph, turns, questions, results_file_name, argume
     print(f"  Ubuntu: xdg-open {config.show_path(picture_path)}")
 
 
+# ------------------------------------------------------------------
+# Part 8: the search comparison ladder (Stage 5, no model calls)
+# ------------------------------------------------------------------
+def make_ladder_searches(graph, arguments):
+    """Make the five searches of the ladder, simplest first.
+
+    Every graph rung uses the same note scoring (--note-scoring), so the only
+    differences between rungs are the ones named.
+
+    Args:
+        graph (dict): The saved graph.
+        arguments (argparse.Namespace): The terminal settings (note_scoring, verbose).
+
+    Returns:
+        list of tuple: (rung name, search object). Each search object has a
+            search(question_text, speaker_names) function.
+
+    Example:
+        ladder_searches = make_ladder_searches(graph, arguments)
+        # ladder_searches[0][0] -> "1 keyword search (BM25)"
+    """
+    ladder_searches = [
+        ("1 keyword search (BM25)", FlatSearch(graph, verbose=arguments.verbose)),
+        ("2 graph, unweighted, one step", GraphSearch(
+            graph, verbose=arguments.verbose, use_link_weights=False, note_scoring=arguments.note_scoring, spread="one_step")),
+        ("3 graph, weighted, one step", GraphSearch(
+            graph, verbose=arguments.verbose, use_link_weights=True, note_scoring=arguments.note_scoring, spread="one_step")),
+        ("4 graph, unweighted, PageRank", GraphSearch(
+            graph, verbose=arguments.verbose, use_link_weights=False, note_scoring=arguments.note_scoring, spread="pagerank")),
+        ("5 graph, weighted, PageRank", GraphSearch(
+            graph, verbose=arguments.verbose, use_link_weights=True, note_scoring=arguments.note_scoring, spread="pagerank")),
+    ]
+    return ladder_searches
+
+
+def run_ladder_part(graph, turns, questions, results_file_name, arguments):
+    """Part 8: search the same questions five ways and compare their evidence hit rates (Stage 5 result).
+
+    The turn choice and window are the same for every rung (--turn-choice,
+    --window), so only the search itself changes.
+
+    Args:
+        graph (dict): The saved graph.
+        turns (list of dict): The turns the graph was built from.
+        questions (list of dict or None): The source's questions.
+        results_file_name (str): Used in the result file name.
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None. The tables are printed and saved.
+
+    Example:
+        run_ladder_part(graph, turns, conversation["questions"], "locomo_conversation1_629turns", arguments)
+    """
+    print_title("Part 8: search comparison ladder (Stage 5)")
+    print(
+        f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
+        f"| graph note scoring: {arguments.note_scoring} | turns: {arguments.turn_choice}, window {arguments.window} "
+        f"| note budget: {config.SEARCH_NOTES_TOKEN_BUDGET} tokens"
+    )
+
+    if questions is None:
+        print("  No questions for this source.")
+        return
+
+    # Step 1: the questions that can be scored.
+    kept_questions, skipped_counts = choose_search_questions(questions, turns, arguments.questions)
+    print(f"  Questions: {len(kept_questions)} searched")
+    if len(kept_questions) == 0:
+        return
+
+    speaker_names = find_speaker_names(turns)
+    turn_scorer = make_turn_scorer(graph, turns, arguments.turn_choice, arguments.window, arguments)
+    ladder_searches = make_ladder_searches(graph, arguments)
+
+    # Step 2: every rung, every question.
+    rows_per_rung = {}
+    for rung_name, search_object in ladder_searches:
+        rows = []
+        for question in tqdm(kept_questions, desc=f"  {rung_name:<30}", unit="question"):
+            search_result = search_object.search(question["question"], speaker_names)
+            turn_choice = turn_scorer.choose_turns(search_result["picked_notes"])
+            evidence_check = check_evidence(question, search_result, turn_choice)
+            rows.append({
+                "question_id": question["question_id"],
+                "question_type": question["question_type"],
+                "note_turns_hit": evidence_check["note_turns_hit"],
+                "any_hit": evidence_check["any_hit"],
+                "hit_share": evidence_check["hit_share"],
+                "opened_turns": len(turn_choice["opened_turns"]),
+                "read_turns": len(turn_choice["read_turns"]),
+                "read_tokens": turn_choice["read_tokens"],
+            })
+        rows_per_rung[rung_name] = rows
+
+    # Step 3: the ladder table.
+    print()
+    print(f"    {'Search':<30} {'Note hit':>9} {'Read hit':>9} {'Share':>7} {'Read':>6} {'Tokens':>7}")
+    print(f"    {'-' * 30} {'-' * 9} {'-' * 9} {'-' * 7} {'-' * 6} {'-' * 7}")
+    table_rows = []
+    for rung_name, search_object in ladder_searches:
+        averages = average_search_rows(rows_per_rung[rung_name])
+        averages["search"] = rung_name
+        table_rows.append(averages)
+        print(
+            f"    {rung_name:<30} {averages['note_hit_rate'] * 100:>8.1f}% {averages['read_hit_rate'] * 100:>8.1f}% "
+            f"{averages['average_hit_share'] * 100:>6.1f}% {averages['average_read_turns']:>6.1f} {averages['average_read_tokens']:>7.0f}"
+        )
+
+    # Step 4: read hit by question type (one column per rung).
+    question_types = []
+    for question in kept_questions:
+        if str(question["question_type"]) not in question_types:
+            question_types.append(str(question["question_type"]))
+    question_types.sort()
+
+    print()
+    print("  Read hit by question type (columns = rung numbers above):")
+    header = f"    {'Type':<20} {'Questions':>9}"
+    for rung_number in range(1, len(ladder_searches) + 1):
+        header = header + f" {rung_number:>7}"
+    print(header)
+    print(f"    {'-' * 20} {'-' * 9}" + f" {'-' * 7}" * len(ladder_searches))
+
+    by_type_table = {}
+    for question_type in question_types:
+        line = ""
+        by_type_table[question_type] = {}
+        number_of_questions = 0
+        for rung_name, search_object in ladder_searches:
+            type_rows = []
+            for row in rows_per_rung[rung_name]:
+                if str(row["question_type"]) == question_type:
+                    type_rows.append(row)
+            number_of_questions = len(type_rows)
+            averages = average_search_rows(type_rows)
+            by_type_table[question_type][rung_name] = averages["read_hit_rate"]
+            line = line + f" {averages['read_hit_rate'] * 100:>6.1f}%"
+        print(f"    {shorten(question_type, 20):<20} {number_of_questions:>9}" + line)
+
+    # Step 5: save.
+    results_path = config.GRAPH_RESULTS_FOLDER / (
+        f"ladder_{results_file_name}_{arguments.note_scoring}_{arguments.turn_choice}_window{arguments.window}.json"
+    )
+    save_json_file(results_path, {
+        "settings": {
+            "note_scoring": arguments.note_scoring,
+            "turn_choice": arguments.turn_choice,
+            "window": arguments.window,
+            "max_opened_turns": arguments.max_opened_turns,
+            "notes_token_budget": config.SEARCH_NOTES_TOKEN_BUDGET,
+        },
+        "number_of_questions": len(kept_questions),
+        "table": table_rows,
+        "read_hit_by_type": by_type_table,
+    })
+    print()
+    print(f"  Saved: {config.show_path(results_path)}")
+
+
+# ------------------------------------------------------------------
+# Part 9: the answer test (Stage 6, 2 model calls per question per run)
+# ------------------------------------------------------------------
+def run_answer_part(groq_client, graph, turns, questions, results_file_name, arguments):
+    """Part 9: answer and judge every question, --runs times, and print the accuracy (Stage 6 result).
+
+    Each run is saved in its own file and can be stopped and resumed. The
+    final table shows every run and their average.
+
+    Args:
+        groq_client (GroqClient): The shared Groq client.
+        graph (dict): The saved graph.
+        turns (list of dict): The turns the graph was built from.
+        questions (list of dict or None): The source's questions.
+        results_file_name (str): Used in the result file names.
+        arguments (argparse.Namespace): The terminal settings (note_scoring,
+            turn_choice, window, max_opened_turns, no_link_weights, answer_model,
+            runs, questions, fresh, verbose).
+
+    Returns:
+        None. Everything is printed and saved.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (finished
+            questions are saved; rerun the same command to continue).
+
+    Example:
+        run_answer_part(groq_client, graph, turns, conversation["questions"], "locomo_conversation1_629turns", arguments)
+    """
+    print_title("Part 9: answer test (Stage 6)")
+
+    if questions is None or len(questions) == 0:
+        print("  No questions for this source.")
+        return
+
+    # Step 1: which questions (0 = all).
+    test_questions = questions
+    if arguments.questions > 0:
+        test_questions = questions[:arguments.questions]
+
+    settings = {
+        "note_scoring": arguments.note_scoring,
+        "turn_choice": arguments.turn_choice,
+        "window": arguments.window,
+        "max_opened_turns": arguments.max_opened_turns,
+        "use_link_weights": not arguments.no_link_weights,
+        "answer_model": arguments.answer_model,
+    }
+    print(
+        f"  Graph: {len(graph['nodes'])} nodes, {len(graph['links'])} links, {len(graph['notes'])} notes "
+        f"| questions: {len(test_questions)} | runs: {arguments.runs}"
+    )
+    print(
+        f"  Settings: note scoring {settings['note_scoring']} | turns {settings['turn_choice']}, window {settings['window']} "
+        f"| answer model {settings['answer_model']} | judge {config.JUDGE_MODEL_NAME}"
+    )
+
+    answer_tester = AnswerTester(groq_client, graph, turns, settings, verbose=arguments.verbose)
+    settings_text = f"{settings['note_scoring']}_{settings['turn_choice']}_window{settings['window']}_{settings['answer_model']}"
+
+    # Step 2: each run (saved and resumable).
+    summaries = []
+    for run_number in range(1, arguments.runs + 1):
+        results_path = config.GRAPH_RESULTS_FOLDER / f"answers_{results_file_name}_{settings_text}_run{run_number}.json"
+        print()
+        print(f"  Run {run_number} of {arguments.runs} -> {config.show_path(results_path)}")
+
+        if arguments.fresh and results_path.exists():
+            results_path.unlink()
+            print("  (--fresh: the saved answers of this run were deleted)")
+
+        records = answer_tester.answer_all(test_questions, results_path)
+        summary = answer_tester.summarize(records)
+        summaries.append(summary)
+        print(f"  Run {run_number}: accuracy {summary['accuracy'] * 100:.1f}% on {summary['number_of_questions']} questions")
+
+    # Step 3: the result table.
+    print_answer_summary(summaries)
+
+    summary_path = config.GRAPH_RESULTS_FOLDER / f"answers_{results_file_name}_{settings_text}_summary.json"
+    save_json_file(summary_path, {"settings": settings, "runs": summaries})
+    print()
+    print(f"  Saved: {config.show_path(summary_path)}")
+    groq_client.print_usage_summary()
+
+
+def print_answer_summary(summaries):
+    """Print the Stage 6 result: accuracy per run and on average, by type, and by evidence.
+
+    Args:
+        summaries (list of dict): One summary per run (from AnswerTester.summarize).
+
+    Returns:
+        None.
+
+    Example:
+        print_answer_summary(summaries)
+    """
+    number_of_runs = len(summaries)
+
+    def average_of(values):
+        """Average of a list of numbers (0 if empty)."""
+        if len(values) == 0:
+            return 0.0
+        return sum(values) / len(values)
+
+    print()
+    print("  Result (accuracy judged by the judge model):")
+    run_headers = ""
+    for run_number in range(1, number_of_runs + 1):
+        run_headers = run_headers + f" {'Run ' + str(run_number):>8}"
+    print(f"    {'':<28} {'Questions':>9}{run_headers} {'Average':>8}")
+    print(f"    {'-' * 28} {'-' * 9}" + f" {'-' * 8}" * (number_of_runs + 1))
+
+    # Overall.
+    accuracies = []
+    line = ""
+    for summary in summaries:
+        accuracies.append(summary["accuracy"])
+        line = line + f" {summary['accuracy'] * 100:>7.1f}%"
+    print(f"    {'All questions':<28} {summaries[0]['number_of_questions']:>9}{line} {average_of(accuracies) * 100:>7.1f}%")
+
+    # By type.
+    for question_type in summaries[0]["by_type"]:
+        accuracies = []
+        line = ""
+        for summary in summaries:
+            type_accuracy = summary["by_type"].get(question_type, {"accuracy": 0.0})["accuracy"]
+            accuracies.append(type_accuracy)
+            line = line + f" {type_accuracy * 100:>7.1f}%"
+        number_of_questions = summaries[0]["by_type"][question_type]["questions"]
+        print(f"    {shorten('  ' + question_type, 28):<28} {number_of_questions:>9}{line} {average_of(accuracies) * 100:>7.1f}%")
+
+    # With and without the evidence read.
+    for key, label in [("with_evidence_read", "Evidence turn was read"), ("without_evidence_read", "Evidence turn not read")]:
+        accuracies = []
+        line = ""
+        for summary in summaries:
+            accuracies.append(summary[key]["accuracy"])
+            line = line + f" {summary[key]['accuracy'] * 100:>7.1f}%"
+        print(f"    {label:<28} {summaries[0][key]['questions']:>9}{line} {average_of(accuracies) * 100:>7.1f}%")
+
+    # Size and time, averaged over the runs.
+    tokens_per_run = []
+    seconds_per_run = []
+    unclear = 0
+    for summary in summaries:
+        tokens_per_run.append(summary["average_input_tokens"])
+        seconds_per_run.append(summary["average_seconds"])
+        unclear = unclear + summary["unclear_verdicts"]
+    average_tokens = average_of(tokens_per_run)
+    average_seconds = average_of(seconds_per_run)
+    print()
+    print(f"    Answer input: about {average_tokens:.0f} tokens per question | {average_seconds:.1f} s per question | unclear judge replies: {unclear}")
+
+
 def get_checked_notes(groq_client, notes, checked_path, arguments, expected_replacements, force_new_check):
     """Return the checked notes for Part 3: reuse the saved ones if they still match, else run Part 2.
 
@@ -1512,8 +1841,8 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
     picture_path = config.GRAPH_RESULTS_FOLDER / f"picture_{results_file_name}_{arguments.compare_with}.html"
     picture_title = f"Graph: {results_file_name} ({arguments.compare_with})"
 
-    # Part 6 (search) and Part 7 (ask) work only on a saved graph.
-    if arguments.part in ["search", "ask"]:
+    # Parts 6 to 9 (search, ask, ladder, answer) work only on a saved graph.
+    if arguments.part in ["search", "ask", "ladder", "answer"]:
         if not graph_path.exists():
             print(f"No saved graph at {config.show_path(graph_path)}.")
             print("Build it first with the same --source, --conversation-index and --turns, and --part graph.")
@@ -1522,8 +1851,12 @@ def run_pipeline(groq_client, turns, notes_file_name, results_file_name, argumen
         print(f"Using the saved graph from {config.show_path(graph_path)}")
         if arguments.part == "search":
             run_search_part(graph, turns, questions, results_file_name, arguments)
-        else:
+        elif arguments.part == "ask":
             run_ask_part(groq_client, graph, turns, questions, results_file_name, arguments)
+        elif arguments.part == "ladder":
+            run_ladder_part(graph, turns, questions, results_file_name, arguments)
+        else:
+            run_answer_part(groq_client, graph, turns, questions, results_file_name, arguments)
         return
 
     # Part 4 or Part 5 alone, on the saved graph: no need to load notes or build the graph.
@@ -1998,7 +2331,7 @@ def parse_arguments():
         argparse.Namespace: source, part, conversation_index, turns, compare_with,
             link_weight_counts, half_life_days, old_note_factor, questions, fresh,
             show_pairs, verbose, and the search settings turn_choice, window,
-            max_opened_turns, no_link_weights, note_scoring, question, question_index, answer_model.
+            max_opened_turns, no_link_weights, note_scoring, question, question_index, answer_model, runs.
 
     Example:
         python -m graph.test --source locomo --turns 40
@@ -2017,14 +2350,16 @@ def parse_arguments():
     )
     parser.add_argument(
         "--part",
-        choices=["all", "notes", "outdated", "graph", "labels", "picture", "search", "ask"],
+        choices=["all", "notes", "outdated", "graph", "labels", "picture", "search", "ask", "ladder", "answer"],
         default="all",
         help="all = notes, then new or old fact, then graph, then labels, then picture; notes = "
              "Part 1 only; outdated = Part 2 only (on the saved notes); graph = Part 3 only (on the "
              "saved checked notes, no model calls); labels = Part 4 only (on the saved graph); "
              "picture = Part 5 only (HTML page of the saved graph, no model calls); search = Part 6 only "
              "(Stage 4 graph search on the saved graph, no model calls); ask = Part 7 only (type a "
-             "question, get the answer, the context and an answer-path picture). Not used with "
+             "question, get the answer, the context and an answer-path picture); ladder = Part 8 only "
+             "(Stage 5: five searches compared, no model calls); answer = Part 9 only (Stage 6: answer "
+             "and judge every question). Not used with "
              "--source longmemeval. (Default: all)",
     )
 
@@ -2171,13 +2506,20 @@ def parse_arguments():
              f"(Default: {config.MEMORY_ANSWER_MODEL})",
     )
 
+    parser.add_argument(
+        "--runs",
+        type=int,
+        default=config.ANSWER_TEST_RUNS,
+        help=f"Only with --part answer: how many runs (the plan asks for 3). (Default: {config.ANSWER_TEST_RUNS})",
+    )
+
     # General.
     parser.add_argument(
         "--fresh",
         action="store_true",
         help="locomo: make the notes and the outdated check again (instead of reusing the saved "
              "ones). labels: make every label again. longmemeval: check every question again "
-             "(saved notes are still reused).",
+             "(saved notes are still reused). answer: start every run again (saved answers are deleted).",
     )
     parser.add_argument(
         "--verbose",

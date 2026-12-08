@@ -398,20 +398,26 @@ SEARCH_STOP_WORDS = [
 #   "skip_speakers" - the same, but the speakers' nodes add nothing
 #   "lift"          - add each node's score divided by its usual score (plain
 #                     PageRank, no question), so always-busy nodes stop winning
-SEARCH_NOTE_SCORING = "skip_speakers"
+# Stage 4 result (LoCoMo development conversation 1, 199 questions): note hit
+# sum 5.0%, skip_speakers 32.2%, lift 51.3% -> lift kept.
+SEARCH_NOTE_SCORING = "lift"
 
 # How the raw turns are chosen after the notes are picked (graph/turn_scorer.py):
 #   "note_order"   - open the turns of the best notes, best note first
 #   "turn_scoring" - borrowed idea 1: score each turn by the share of its notes
 #                    that were picked x log(its number of notes); open the best
-SEARCH_TURN_CHOICE_MODE = "turn_scoring"
+# Stage 4 result: note_order was better than turn_scoring at every window
+# (borrowed idea 1 not kept).
+SEARCH_TURN_CHOICE_MODE = "note_order"
 
 # The most raw turns opened for one question (before the window is added).
 SEARCH_MAX_OPENED_TURNS = 5
 
 # Surrounding-turns window: how many turns before and after each opened turn
 # are read too. 0 = no window. The Stage 4 result compares the sizes below.
-SEARCH_WINDOW_SIZE = 0
+# Stage 4 result (lift, note_order): read hit 31.7% (window 0), 36.2% (1),
+# 45.7% (2), 53.3% (5, about 1,700 tokens) -> window 5 kept.
+SEARCH_WINDOW_SIZE = 5
 SEARCH_WINDOW_SIZES_TO_COMPARE = [0, 1, 2, 5]
 
 # How many of the best nodes are written in each trace file.
@@ -422,6 +428,10 @@ SEARCH_TRACE_TOP_NODES = 10
 #   "main"   - Qwen 27B (MAIN_MODEL_NAME), the plan's answering model
 #   "helper" - gpt-oss-20b (HELPER_MODEL_NAME), to save the main model's budget
 MEMORY_ANSWER_MODEL = "main"
+
+# Stage 6, the answer test (python -m graph.test --part answer): how many runs.
+# The plan asks for 3 runs of every setting.
+ANSWER_TEST_RUNS = 3
 
 
 # ------------------------------------------------------------------

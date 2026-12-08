@@ -71,8 +71,107 @@ from tqdm import tqdm
 import config
 
 
+# ------------------------------------------------------------------
+# Word cleaning, shared with flat_search.py
+# ------------------------------------------------------------------
+# Both searches clean words with exactly these rules, so the Stage 5
+# comparison (keyword search against graph search) is fair.
+def simple_stem(word):
+    """Cut common endings so different forms of a word match ("dogs" -> "dog").
+
+    This is a deliberately simple rule list (no library), so it is easy to
+    read and change. It is not perfect ("running" -> "runn"), but the same
+    rule is used on both sides, so a word still matches itself.
+
+    Args:
+        word (str): One word in small letters.
+
+    Returns:
+        str: The shorter form of the word.
+
+    Example:
+        simple_stem("melanie's")  # -> "melanie"
+        simple_stem("classes")    # -> "class"
+        simple_stem("painting")   # -> "paint"
+    """
+    # Owner form: "melanie's" -> "melanie".
+    if word.endswith("'s"):
+        word = word[:-2]
+    word = word.replace("'", "")
+
+    # Short words stay as they are ("is", "bus").
+    if len(word) <= 3:
+        return word
+
+    # Plurals.
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith("sses") or word.endswith("shes") or word.endswith("ches") or word.endswith("xes"):
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+
+    # Verb endings.
+    if word.endswith("ing") and len(word) > 5:
+        return word[:-3]
+    if word.endswith("ed") and len(word) > 4:
+        return word[:-2]
+
+    return word
+
+
+def clean_words(text, keep_repeats=False):
+    """Split a text into simple, comparable words: small letters, no stop words, simple word stems.
+
+    The same cleaning is used for the question, the node names and (in
+    flat_search.py) the note texts, so "Melanie's dogs" and "melanie dog"
+    give the same words.
+
+    Args:
+        text (str): Any text.
+        keep_repeats (bool): False = each word once (for matching nodes).
+            True = keep every word (for counting words in the keyword search).
+            Default: False.
+
+    Returns:
+        list of str: The cleaned words, in order.
+
+    Example:
+        clean_words("What did Melanie's kids paint?")  # -> ["melanie", "kid", "paint"]
+    """
+    # Small letters; keep only letters, digits and apostrophes.
+    small_text = str(text).lower()
+    raw_words = re.findall(r"[a-z0-9']+", small_text)
+
+    cleaned_words = []
+    for raw_word in raw_words:
+        word_stem = simple_stem(raw_word)
+
+        # Skip empty words and stop words ("what", "the", ...).
+        if word_stem == "":
+            continue
+        if word_stem in config.SEARCH_STOP_WORDS:
+            continue
+
+        # Skip repeats, unless they are wanted.
+        if not keep_repeats and word_stem in cleaned_words:
+            continue
+
+        cleaned_words.append(word_stem)
+
+    return cleaned_words
+
+
 # The three ways of scoring notes (see the top of this file).
 NOTE_SCORING_CHOICES = ["sum", "skip_speakers", "lift"]
+
+# The two ways of spreading score from the starting nodes:
+#   "pagerank" - Personalized PageRank: the score keeps flowing along the links,
+#                round after round, until it settles (reaches far nodes too)
+#   "one_step" - the score moves along the links ONCE: only the starting nodes
+#                and their direct neighbours get a score (a simpler graph
+#                search, used as a rung of the Stage 5 comparison ladder)
+SPREAD_CHOICES = ["pagerank", "one_step"]
 
 
 class GraphSearch:
@@ -94,6 +193,7 @@ class GraphSearch:
         minimum_match_share (float): Share of a node's words that must be in the
             question for the node to become a starting node (1.0 = all words).
         note_scoring (str): "sum", "skip_speakers" or "lift".
+        spread (str): "pagerank" or "one_step".
         usual_node_scores (dict or None): Plain PageRank of every node (for "lift").
         networkx_graph (networkx.Graph): The same graph, in networkx form.
         node_word_lists (dict): For each node key, its cleaned words.
@@ -113,6 +213,7 @@ class GraphSearch:
         notes_token_budget=config.SEARCH_NOTES_TOKEN_BUDGET,
         minimum_match_share=config.SEARCH_MINIMUM_MATCH_SHARE,
         note_scoring=config.SEARCH_NOTE_SCORING,
+        spread="pagerank",
     ):
         """Get the search ready: build the networkx graph and clean every node name once.
 
@@ -132,13 +233,15 @@ class GraphSearch:
                 name must be in the question).
             note_scoring (str): "sum", "skip_speakers" or "lift" (see the top of
                 this file). Default: config.SEARCH_NOTE_SCORING.
+            spread (str): "pagerank" or "one_step" (see SPREAD_CHOICES).
+                Default: "pagerank".
 
         Returns:
             None.
 
         Raises:
             ValueError: If damping, notes_token_budget or minimum_match_share is
-                outside its allowed range, or note_scoring is unknown.
+                outside its allowed range, or note_scoring or spread is unknown.
 
         Example:
             graph_search = GraphSearch(graph, verbose=True, use_link_weights=False)
@@ -151,6 +254,8 @@ class GraphSearch:
             raise ValueError(f"minimum_match_share must be more than 0 and at most 1, not {minimum_match_share}")
         if note_scoring not in NOTE_SCORING_CHOICES:
             raise ValueError(f"note_scoring must be one of {NOTE_SCORING_CHOICES}, not '{note_scoring}'")
+        if spread not in SPREAD_CHOICES:
+            raise ValueError(f"spread must be one of {SPREAD_CHOICES}, not '{spread}'")
 
         self.graph = graph
         self.verbose = verbose
@@ -159,6 +264,7 @@ class GraphSearch:
         self.notes_token_budget = notes_token_budget
         self.minimum_match_share = minimum_match_share
         self.note_scoring = note_scoring
+        self.spread = spread
 
         # Every note, by its id, so a node's note ids lead straight to the notes.
         self.notes_by_id = {}
@@ -187,6 +293,7 @@ class GraphSearch:
             1. _find_start_nodes      - question words -> starting nodes
                _fallback_start_nodes  - only when nothing matched
             2. _run_pagerank          - a score for every node
+               (or _spread_one_step, with spread "one_step")
                _compute_lift          - only with note_scoring "lift"
                _find_speaker_node_keys - only with note_scoring "skip_speakers"
             3. _score_notes           - a score for every note
@@ -202,6 +309,7 @@ class GraphSearch:
             dict: With the keys
                 question         - the question text
                 note_scoring     - "sum", "skip_speakers" or "lift"
+                spread           - "pagerank" or "one_step"
                 skipped_node_keys - nodes that added nothing to note scores
                                    (the speakers, with "skip_speakers")
                 start_nodes      - {node key: starting weight}
@@ -231,7 +339,10 @@ class GraphSearch:
             used_fallback = True
 
         # Step 2: a score for every node.
-        node_scores = self._run_pagerank(start_nodes)
+        if self.spread == "pagerank":
+            node_scores = self._run_pagerank(start_nodes)
+        else:
+            node_scores = self._spread_one_step(start_nodes)
 
         # With "lift", each score is compared with the node's usual score.
         if self.note_scoring == "lift":
@@ -261,6 +372,7 @@ class GraphSearch:
         search_result = {
             "question": question_text,
             "note_scoring": self.note_scoring,
+            "spread": self.spread,
             "skipped_node_keys": skipped_node_keys,
             "start_nodes": start_nodes,
             "used_fallback": used_fallback,
@@ -318,10 +430,7 @@ class GraphSearch:
         return networkx_graph
 
     def _clean_words(self, text):
-        """Split a text into simple, comparable words: small letters, no stop words, simple word stems.
-
-        The same cleaning is used for the question and for the node names, so
-        "Melanie's dogs" and "melanie dog" give the same words.
+        """Split a text into simple, comparable words (see the module function clean_words).
 
         Args:
             text (str): Any text, for example a question or a node name.
@@ -333,68 +442,7 @@ class GraphSearch:
             self._clean_words("What did Melanie's kids paint?")
             # -> ["melanie", "kid", "paint"]
         """
-        # Small letters; keep only letters, digits and apostrophes.
-        small_text = str(text).lower()
-        raw_words = re.findall(r"[a-z0-9']+", small_text)
-
-        cleaned_words = []
-        for raw_word in raw_words:
-            word_stem = self._simple_stem(raw_word)
-
-            # Skip empty words, stop words ("what", "the", ...) and repeats.
-            if word_stem == "":
-                continue
-            if word_stem in config.SEARCH_STOP_WORDS:
-                continue
-            if word_stem in cleaned_words:
-                continue
-
-            cleaned_words.append(word_stem)
-
-        return cleaned_words
-
-    def _simple_stem(self, word):
-        """Cut common endings so different forms of a word match ("dogs" -> "dog").
-
-        This is a deliberately simple rule list (no library), so it is easy to
-        read and change. It is not perfect ("running" -> "runn"), but the same
-        rule is used on both sides, so a word still matches itself.
-
-        Args:
-            word (str): One word in small letters.
-
-        Returns:
-            str: The shorter form of the word.
-
-        Example:
-            self._simple_stem("melanie's")  # -> "melanie"
-            self._simple_stem("classes")    # -> "class"
-            self._simple_stem("painting")   # -> "paint"
-        """
-        # Owner form: "melanie's" -> "melanie".
-        if word.endswith("'s"):
-            word = word[:-2]
-        word = word.replace("'", "")
-
-        # Short words stay as they are ("is", "bus").
-        if len(word) <= 3:
-            return word
-
-        # Plurals.
-        if word.endswith("ies") and len(word) > 4:
-            return word[:-3] + "y"
-        if word.endswith("sses") or word.endswith("shes") or word.endswith("ches") or word.endswith("xes"):
-            return word[:-2]
-        if word.endswith("s") and not word.endswith("ss"):
-            return word[:-1]
-
-        # Verb endings.
-        if word.endswith("ing") and len(word) > 5:
-            return word[:-3]
-        if word.endswith("ed") and len(word) > 4:
-            return word[:-2]
-
-        return word
+        return clean_words(text)
 
     def _find_start_nodes(self, question_text):
         """Find the nodes the question talks about, by comparing words (no model).
@@ -511,6 +559,61 @@ class GraphSearch:
         for node_key in sorted_node_keys[:5]:
             best_texts.append(f"{node_key} ({node_scores[node_key]:.3f})")
         self._print("_run_pagerank", f"best nodes: {', '.join(best_texts)}")
+        return node_scores
+
+    def _spread_one_step(self, start_nodes):
+        """Move score from the starting nodes along their links ONCE (no repeated rounds).
+
+        Same rule as one round of PageRank, starting with all the score on the
+        starting nodes:
+            score of a node = 0.15 x (its share of the starting weight)
+                            + 0.85 x sum over its neighbours that are starting nodes of
+                              [ neighbour's share x link weight / neighbour's total link weight ]
+        (0.85 is the damping.) Only the starting nodes and their direct
+        neighbours get a score; everything further away gets 0.
+
+        Args:
+            start_nodes (dict): {node key: starting weight}.
+
+        Returns:
+            dict: {node key: score} for every node (most are 0).
+
+        Example:
+            self._spread_one_step({"melanie": 1.0})
+            # -> {"melanie": 0.15, "max": 0.57, "beach": 0.28, "caroline": 0.0, ...}
+        """
+        node_scores = {}
+        for node_key in self.networkx_graph.nodes:
+            node_scores[node_key] = 0.0
+
+        # Each starting node's share of the starting weight (the shares add up to 1).
+        total_start_weight = 0.0
+        for node_key in start_nodes:
+            total_start_weight = total_start_weight + start_nodes[node_key]
+        if total_start_weight <= 0:
+            return node_scores
+
+        for start_key in start_nodes:
+            if start_key not in node_scores:
+                continue
+            start_share = start_nodes[start_key] / total_start_weight
+
+            # The part that stays (the "jump back" part).
+            node_scores[start_key] = node_scores[start_key] + (1 - self.damping) * start_share
+
+            # The part that moves to the neighbours, by link weight.
+            total_link_weight = 0.0
+            for neighbour_key in self.networkx_graph.neighbors(start_key):
+                total_link_weight = total_link_weight + self.networkx_graph[start_key][neighbour_key]["weight"]
+            if total_link_weight <= 0:
+                continue
+
+            for neighbour_key in self.networkx_graph.neighbors(start_key):
+                link_weight = self.networkx_graph[start_key][neighbour_key]["weight"]
+                moved_score = self.damping * start_share * link_weight / total_link_weight
+                node_scores[neighbour_key] = node_scores[neighbour_key] + moved_score
+
+        self._print("_spread_one_step", f"{sum(1 for key in node_scores if node_scores[key] > 0)} nodes got a score")
         return node_scores
 
     def _score_notes(self, node_scores, skipped_node_keys=None):
