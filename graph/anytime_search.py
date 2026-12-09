@@ -1,0 +1,1178 @@
+"""
+Graph version 2, step 1: anytime search over every original turn.
+
+The goal: a memory from 9 months ago must be found as easily as one from 9 days
+ago. This file builds the foundation for that, before any notes, topics or links:
+
+    1. Every original turn is kept, in time order.
+    2. Every turn is turned into numbers that capture its meaning (an "embedding"),
+       together with the turn before it, so short turns such as "Yes, that one!"
+       still carry meaning.
+    3. A message is searched in two ways and the two lists are combined:
+         - meaning search: turns closest in meaning (no shared words needed)
+         - keyword search (BM25): turns that share rare words (good for names
+           and numbers such as "RTX 3060")
+    4. No date or age is used anywhere in the score.
+
+Example of meaning search:
+    message: "How is your little four-legged friend doing?"
+    finds:   "We adopted a puppy last weekend, his name is Max!"   (no shared words)
+
+Two modes:
+
+    ask        Type messages and see which turns come back, with their date and
+               how many days ago they were said. Try it with your own messages.
+    age-check  Uses LoCoMo's own questions (no Groq calls). For every question,
+               checks whether one of its evidence turns is in the top results, then
+               groups the questions by how old their evidence is (oldest third,
+               middle third, newest third of the conversation). Equal hit rates in
+               every group means old memories are found as well as new ones.
+
+How to run (from the project folder, with the memory-harness environment on):
+
+    python -m graph.anytime_search \
+        --mode ask
+
+    python -m graph.anytime_search \
+        --mode ask \
+        --question "Did anyone get a new pet?"
+
+    python -m graph.anytime_search \
+        --mode age-check \
+        --top-k 10
+
+No Groq calls are made. The embedding model runs on this computer and every
+turn's numbers are cached (config.EMBEDDING_CACHE_FOLDER), so the second run is fast.
+
+Public functions of AnytimeSearch (call these from other files):
+    show_summary(), search(message, search_kind, top_k), show_results(message, results, show_window),
+    run_age_check(questions, top_k), show_age_check(age_check_summary)
+
+Private functions (start with "_"): small steps used inside the class.
+"""
+
+import argparse
+import json
+import math
+import re
+from datetime import datetime
+
+import numpy
+from tqdm import tqdm
+
+import config
+from data.benchmark_format import load_split
+from graph.graph_search import clean_words
+from graph.text_embedder import get_text_embedder
+
+
+# The three ways of searching (see config.ANYTIME_SEARCH_KIND).
+SEARCH_KIND_CHOICES = ["meaning", "keyword", "both"]
+
+# The two modes of this script.
+MODE_CHOICES = ["ask", "age-check"]
+
+# The usual BM25 settings (the same values as graph/flat_search.py):
+#   BM25_WORD_REPEAT_LIMIT ("k1") - how fast extra repeats of a word stop adding
+#   BM25_LENGTH_CORRECTION ("b")  - how much long turns are held back
+BM25_WORD_REPEAT_LIMIT = 1.5
+BM25_LENGTH_CORRECTION = 0.75
+
+# The three age groups of the age check, oldest first.
+AGE_GROUP_NAMES = ["oldest third", "middle third", "newest third"]
+
+
+class AnytimeSearch:
+    """Searches every original turn of one conversation by meaning and by keywords, with no age in the score.
+
+    Attributes:
+        conversation_id (str): For example "conv-42".
+        turns (list of dict): The turns in the common format (turn_number,
+            session_number, session_date, speaker, text), in time order.
+        context_turns_before (int): How many earlier turns are added to each
+            turn before it is turned into numbers.
+        fusion_constant (int): The constant of the list combining (see
+            config.ANYTIME_FUSION_CONSTANT).
+        verbose (bool): If True, every function prints what it received and returned.
+        turn_dates (list of datetime or None): The date of every turn (None if
+            the date could not be read).
+        today (datetime or None): The newest date in the conversation. "Days ago"
+            is counted from here.
+        turn_vectors (numpy.ndarray): One meaning vector per turn, shape
+            (number of turns, vector length). Every vector has length 1.
+        turn_words (list of list of str): The cleaned words of every turn (repeats kept).
+        word_rarity (dict): {word: how rare it is among the turns (BM25 "idf")}.
+        average_turn_length (float): Average number of cleaned words per turn.
+
+    Example:
+        anytime_search = AnytimeSearch(conversation)
+        results = anytime_search.search("Did anyone get a new pet?", search_kind="both", top_k=5)
+        anytime_search.show_results("Did anyone get a new pet?", results, show_window=0)
+    """
+
+    def __init__(
+        self,
+        conversation,
+        context_turns_before=config.ANYTIME_CONTEXT_TURNS_BEFORE,
+        fusion_constant=config.ANYTIME_FUSION_CONSTANT,
+        verbose=False,
+    ):
+        """Get the search ready: read the dates, turn every turn into numbers, count word rarity.
+
+        Args:
+            conversation (dict): One conversation in the common format
+                (data/benchmark_format.py). Must have at least one turn.
+            context_turns_before (int): 0 or more. 0 = each turn alone;
+                1 = each turn together with the turn before it.
+                Default: config.ANYTIME_CONTEXT_TURNS_BEFORE.
+            fusion_constant (int): More than 0. Default: config.ANYTIME_FUSION_CONSTANT.
+            verbose (bool): If True, every function prints what it received and
+                returned. Default: False.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the conversation has no turns, context_turns_before is
+                below 0, or fusion_constant is 0 or less.
+
+        Example:
+            anytime_search = AnytimeSearch(conversation, context_turns_before=1, verbose=True)
+        """
+        # Check the settings first, so a mistake gives a clear message.
+        if len(conversation["turns"]) == 0:
+            raise ValueError(f"Conversation {conversation['conversation_id']} has no turns.")
+        if context_turns_before < 0:
+            raise ValueError(f"context_turns_before must be 0 or more, not {context_turns_before}")
+        if fusion_constant <= 0:
+            raise ValueError(f"fusion_constant must be more than 0, not {fusion_constant}")
+
+        self.conversation_id = conversation["conversation_id"]
+        self.turns = conversation["turns"]
+        self.context_turns_before = context_turns_before
+        self.fusion_constant = fusion_constant
+        self.verbose = verbose
+
+        # Step 1: read every turn's date and find "today" (the newest date).
+        self.turn_dates = []
+        for turn in self.turns:
+            turn_date = self._read_date(turn["session_date"])
+            self.turn_dates.append(turn_date)
+        self.today = self._find_newest_date()
+
+        # Step 2: turn every turn (with the turn(s) before it) into a meaning vector.
+        search_texts = []
+        for turn_index in range(len(self.turns)):
+            search_text = self._build_search_text(turn_index)
+            search_texts.append(search_text)
+
+        tqdm.write(f"Turning {len(search_texts)} turns into meaning vectors (cached after the first run)...")
+        text_embedder = get_text_embedder()
+        vectors = text_embedder.embed_texts(search_texts)
+        self.turn_vectors = numpy.vstack(vectors)
+
+        # Step 3: get the keyword search ready (each turn's own words, without
+        # the earlier turns, so a word only matches the turn that said it).
+        self.turn_words = []
+        total_length = 0
+        for turn in self.turns:
+            words = clean_words(turn["text"], keep_repeats=True)
+            self.turn_words.append(words)
+            total_length = total_length + len(words)
+
+        self.average_turn_length = total_length / len(self.turns)
+        self.word_rarity = self._count_word_rarity()
+
+        self._print("__init__", f"{len(self.turns)} turns ready, today = {self._format_date(self.today)}")
+
+    # ==================================================================
+    # PUBLIC FUNCTIONS
+    # ==================================================================
+    def show_summary(self):
+        """Print a short summary of the loaded conversation: turns, sessions, dates, settings.
+
+        Args:
+            None.
+
+        Returns:
+            None. The summary is printed.
+
+        Example:
+            anytime_search.show_summary()
+            # Conversation:    conv-42
+            # Turns:           629 in 29 sessions
+            # ...
+        """
+        session_numbers = []
+        for turn in self.turns:
+            if turn["session_number"] not in session_numbers:
+                session_numbers.append(turn["session_number"])
+
+        first_turn_age = self._format_days_ago(self._days_ago(0))
+
+        print()
+        print(f"Conversation:    {self.conversation_id}")
+        print(f"Turns:           {len(self.turns)} in {len(session_numbers)} sessions")
+        print(f"First turn:      {self._format_date(self.turn_dates[0])} ({first_turn_age})")
+        print(f"Today:           {self._format_date(self.today)} (newest session)")
+        print(f"Embedding model: {config.EMBEDDING_MODEL_NAME}")
+        print(f"Context turns:   each turn is read with {self.context_turns_before} turn(s) before it")
+
+    def search(self, message, search_kind=config.ANYTIME_SEARCH_KIND, top_k=config.ANYTIME_TOP_K):
+        """Find the turns most related to a message, from any time in the conversation.
+
+        Args:
+            message (str): The new message or question. Must not be empty.
+            search_kind (str): "meaning", "keyword" or "both".
+                Default: config.ANYTIME_SEARCH_KIND.
+            top_k (int): How many turns to return, 1 or more. Default: config.ANYTIME_TOP_K.
+
+        Returns:
+            list of dict: Best first. Each result has:
+                rank (int, from 1), turn_number (int), score (float, the score
+                used for ranking), meaning_similarity (float, -1 to 1),
+                keyword_score (float, 0 or more), date_text (str), days_ago
+                (int or None), speaker (str), text (str).
+
+        Raises:
+            ValueError: If the message is empty, search_kind is unknown or top_k is below 1.
+
+        Example:
+            results = anytime_search.search("Did anyone get a new pet?", "both", 3)
+            # results[0] -> {"rank": 1, "turn_number": 212, "days_ago": 143,
+            #                "speaker": "Nate", "text": "I got a new turtle ...", ...}
+        """
+        self._print("search", f"received message={message!r}, search_kind={search_kind}, top_k={top_k}")
+
+        # Check the inputs.
+        if message.strip() == "":
+            raise ValueError("The message is empty.")
+        if search_kind not in SEARCH_KIND_CHOICES:
+            raise ValueError(f"search_kind must be one of {SEARCH_KIND_CHOICES}, not {search_kind!r}")
+        if top_k < 1:
+            raise ValueError(f"top_k must be 1 or more, not {top_k}")
+
+        # Step 1: score every turn both ways (both are always computed, so they can be shown).
+        meaning_similarities = self._score_by_meaning(message)
+        keyword_scores = self._score_by_keywords(message)
+
+        # Step 2: rank the turns with the chosen way.
+        if search_kind == "meaning":
+            ranked_turns = self._rank_turns(meaning_similarities, keep_zero_scores=True)
+        elif search_kind == "keyword":
+            ranked_turns = self._rank_turns(keyword_scores, keep_zero_scores=False)
+        else:
+            meaning_ranking = self._rank_turns(meaning_similarities, keep_zero_scores=True)
+            keyword_ranking = self._rank_turns(keyword_scores, keep_zero_scores=False)
+            ranked_turns = self._combine_rankings([meaning_ranking, keyword_ranking])
+
+        # Step 3: build the results for the best top_k turns.
+        results = []
+        for rank_position in range(min(top_k, len(ranked_turns))):
+            turn_index, score = ranked_turns[rank_position]
+            result = self._make_result(
+                rank=rank_position + 1,
+                turn_index=turn_index,
+                score=score,
+                meaning_similarity=float(meaning_similarities[turn_index]),
+                keyword_score=float(keyword_scores[turn_index]),
+            )
+            results.append(result)
+
+        self._print("search", f"returned turns {self._list_turn_numbers(results)}")
+        return results
+
+    def show_results(self, message, results, show_window=config.ANYTIME_SHOW_WINDOW):
+        """Print the search results in a clean, readable way.
+
+        Args:
+            message (str): The message that was searched (shown at the top).
+            results (list of dict): From search().
+            show_window (int): Also show this many turns before and after each
+                result, 0 or more. Default: config.ANYTIME_SHOW_WINDOW.
+
+        Returns:
+            None. The results are printed.
+
+        Example:
+            anytime_search.show_results("Did anyone get a new pet?", results, show_window=1)
+        """
+        print()
+        print(f"Message: {message}")
+        print("-" * 78)
+
+        if len(results) == 0:
+            print("No turns found (keyword search finds nothing when no words match).")
+            return
+
+        for result in results:
+            # One header line per result: rank, turn, date and age, scores.
+            age_text = self._format_days_ago(result["days_ago"])
+            print(
+                f"#{result['rank']:<2} turn {result['turn_number']:<4} | {result['date_text']} ({age_text}) | "
+                f"meaning {result['meaning_similarity']:.2f} | keyword {result['keyword_score']:.1f}"
+            )
+
+            # The turns before the result (window), the result itself, the turns after.
+            turn_index = result["turn_number"]
+            first_index = max(0, turn_index - show_window)
+            last_index = min(len(self.turns) - 1, turn_index + show_window)
+            for shown_index in range(first_index, last_index + 1):
+                shown_turn = self.turns[shown_index]
+                marker = ">>" if shown_index == turn_index else "  "
+                print(f"   {marker} {shown_turn['speaker']}: {self._shorten(shown_turn['text'], 150)}")
+            print()
+
+    def run_age_check(self, questions, top_k=config.ANYTIME_TOP_K):
+        """Check whether old evidence is found as often as new evidence, for all three search kinds.
+
+        For every question with evidence turns (abstention questions are skipped),
+        each search kind returns its top_k turns. The question is a "hit" when at
+        least one evidence turn is among them. The question's age group comes
+        from its OLDEST evidence turn: the conversation's turns are split into
+        three equal parts by position (oldest, middle, newest third).
+
+        Args:
+            questions (list of dict): The conversation's questions in the common format.
+            top_k (int): How many turns count as found, 1 or more. Default: config.ANYTIME_TOP_K.
+
+        Returns:
+            dict: {
+                "conversation_id": str, "top_k": int, "number_of_questions": int,
+                "groups": {group name: {"questions": int, "oldest_days_ago": int or None,
+                           "newest_days_ago": int or None,
+                           "hits": {search kind: int}, "hit_rates": {search kind: float}}},
+                "overall": {"questions": int, "hits": {...}, "hit_rates": {...}},
+                "age_gaps": {search kind: newest-third hit rate minus oldest-third hit rate (points)},
+                "per_question": list of dict (question_id, age_group, evidence turns, hit per kind)
+            }
+
+        Example:
+            age_check_summary = anytime_search.run_age_check(conversation["questions"], top_k=10)
+            anytime_search.show_age_check(age_check_summary)
+        """
+        self._print("run_age_check", f"received {len(questions)} questions, top_k={top_k}")
+
+        # Step 1: keep only questions with evidence turns (abstention questions have none).
+        usable_questions = []
+        for question in questions:
+            if question["is_abstention"]:
+                continue
+            if len(question["evidence_turn_numbers"]) == 0:
+                continue
+            usable_questions.append(question)
+
+        # Step 2: empty counters for every group and the overall total.
+        groups = {}
+        for group_name in AGE_GROUP_NAMES:
+            groups[group_name] = self._make_empty_counter()
+        overall = self._make_empty_counter()
+
+        # Step 3: search every question with every search kind.
+        per_question = []
+        for question in tqdm(usable_questions, desc="Age check", unit="question"):
+            oldest_evidence_turn = min(question["evidence_turn_numbers"])
+            group_name = self._find_age_group(oldest_evidence_turn)
+            days_ago = self._days_ago(oldest_evidence_turn)
+
+            question_record = {
+                "question_id": question["question_id"],
+                "question": question["question"],
+                "evidence_turn_numbers": question["evidence_turn_numbers"],
+                "age_group": group_name,
+                "days_ago": days_ago,
+                "hit": {},
+            }
+
+            for search_kind in SEARCH_KIND_CHOICES:
+                results = self.search(question["question"], search_kind=search_kind, top_k=top_k)
+                found_turn_numbers = self._list_turn_numbers(results)
+                is_hit = self._any_evidence_found(question["evidence_turn_numbers"], found_turn_numbers)
+                question_record["hit"][search_kind] = is_hit
+
+                if is_hit:
+                    groups[group_name]["hits"][search_kind] = groups[group_name]["hits"][search_kind] + 1
+                    overall["hits"][search_kind] = overall["hits"][search_kind] + 1
+
+            # Count the question and widen the group's age range.
+            groups[group_name]["questions"] = groups[group_name]["questions"] + 1
+            overall["questions"] = overall["questions"] + 1
+            self._widen_age_range(groups[group_name], days_ago)
+            per_question.append(question_record)
+
+        # Step 4: hit rates (in percent) and the age gaps.
+        for group_name in AGE_GROUP_NAMES:
+            self._fill_hit_rates(groups[group_name])
+        self._fill_hit_rates(overall)
+
+        age_gaps = {}
+        for search_kind in SEARCH_KIND_CHOICES:
+            newest_rate = groups["newest third"]["hit_rates"][search_kind]
+            oldest_rate = groups["oldest third"]["hit_rates"][search_kind]
+            age_gaps[search_kind] = newest_rate - oldest_rate
+
+        age_check_summary = {
+            "conversation_id": self.conversation_id,
+            "top_k": top_k,
+            "context_turns_before": self.context_turns_before,
+            "embedding_model": config.EMBEDDING_MODEL_NAME,
+            "number_of_questions": len(usable_questions),
+            "groups": groups,
+            "overall": overall,
+            "age_gaps": age_gaps,
+            "per_question": per_question,
+        }
+        self._print("run_age_check", f"returned overall hit rates {overall['hit_rates']}")
+        return age_check_summary
+
+    def show_age_check(self, age_check_summary):
+        """Print the age check as a small table.
+
+        Args:
+            age_check_summary (dict): From run_age_check().
+
+        Returns:
+            None. The table is printed.
+
+        Example:
+            anytime_search.show_age_check(age_check_summary)
+        """
+        print()
+        print(
+            f"Age check: {age_check_summary['conversation_id']}, "
+            f"{age_check_summary['number_of_questions']} questions with evidence, "
+            f"hit = an evidence turn in the top {age_check_summary['top_k']}"
+        )
+        print("-" * 78)
+        print(f"{'Memory age group':<34}{'Questions':>10}{'Keyword':>11}{'Meaning':>11}{'Both':>11}")
+
+        # One line per age group, oldest first.
+        for group_name in AGE_GROUP_NAMES:
+            group = age_check_summary["groups"][group_name]
+            group_label = f"{group_name} ({self._format_age_range(group)})"
+            self._print_table_line(group_label, group)
+
+        # The overall line.
+        print("-" * 78)
+        self._print_table_line("all questions", age_check_summary["overall"])
+        print("-" * 78)
+
+        # The age gaps: close to 0 means old memories are found as often as new ones.
+        gap_parts = []
+        for search_kind in SEARCH_KIND_CHOICES:
+            gap_parts.append(f"{search_kind} {age_check_summary['age_gaps'][search_kind]:+.1f}")
+        print("Age gap (newest third minus oldest third, in points): " + ", ".join(gap_parts))
+        print("Close to 0 = old memories are found as often as new ones.")
+
+    # ==================================================================
+    # PRIVATE FUNCTIONS (small steps used inside the class)
+    # ==================================================================
+    def _read_date(self, date_text):
+        """Read a LoCoMo date such as "1:56 pm on 8 May, 2023" into a datetime.
+
+        Args:
+            date_text (str): The session date as the benchmark writes it. Can be "".
+
+        Returns:
+            datetime or None: The date, or None if it could not be read.
+
+        Example:
+            self._read_date("1:56 pm on 8 May, 2023")  # -> datetime(2023, 5, 8, 13, 56)
+            self._read_date("")                        # -> None
+        """
+        if date_text is None or date_text.strip() == "":
+            return None
+
+        # First try the full LoCoMo form: time, "on", day, month, year.
+        try:
+            return datetime.strptime(date_text.strip(), "%I:%M %p on %d %B, %Y")
+        except ValueError:
+            pass
+
+        # Otherwise look for "day month year" anywhere in the text.
+        date_match = re.search(r"(\d{1,2}) ([A-Za-z]+),? (\d{4})", date_text)
+        if date_match is None:
+            return None
+
+        day_month_year = f"{date_match.group(1)} {date_match.group(2)} {date_match.group(3)}"
+        try:
+            return datetime.strptime(day_month_year, "%d %B %Y")
+        except ValueError:
+            return None
+
+    def _find_newest_date(self):
+        """Find the newest date in the conversation ("today" for this conversation).
+
+        Returns:
+            datetime or None: The newest date, or None if no date could be read.
+
+        Example:
+            self._find_newest_date()  # -> datetime(2023, 10, 21, 10, 31)
+        """
+        newest_date = None
+        for turn_date in self.turn_dates:
+            if turn_date is None:
+                continue
+            if newest_date is None or turn_date > newest_date:
+                newest_date = turn_date
+        return newest_date
+
+    def _build_search_text(self, turn_index):
+        """Build the text that is turned into numbers for one turn: the earlier turn(s), then this turn.
+
+        Args:
+            turn_index (int): The turn's position in self.turns.
+
+        Returns:
+            str: Lines "Speaker: text", oldest first.
+
+        Example:
+            self._build_search_text(5)
+            # -> "Joanna: Did you get the puppy?\nNate: Yes, that one!"
+        """
+        first_index = max(0, turn_index - self.context_turns_before)
+
+        lines = []
+        for line_index in range(first_index, turn_index + 1):
+            turn = self.turns[line_index]
+            lines.append(f"{turn['speaker']}: {turn['text']}")
+
+        return "\n".join(lines)
+
+    def _score_by_meaning(self, message):
+        """Score every turn by how close it is in meaning to the message.
+
+        Args:
+            message (str): The message.
+
+        Returns:
+            numpy.ndarray: One similarity per turn (-1 to 1), in turn order.
+
+        Example:
+            self._score_by_meaning("new pet")  # -> array([0.05, 0.12, ..., 0.61, ...])
+        """
+        text_embedder = get_text_embedder()
+        message_vector = text_embedder.embed_text(message)
+
+        # All vectors have length 1, so one matrix product gives every cosine similarity.
+        meaning_similarities = self.turn_vectors @ message_vector
+        return meaning_similarities
+
+    def _score_by_keywords(self, message):
+        """Score every turn with BM25 (shared rare words count most).
+
+        Args:
+            message (str): The message.
+
+        Returns:
+            numpy.ndarray: One BM25 score per turn (0 = no shared word), in turn order.
+
+        Example:
+            self._score_by_keywords("Nate turtle")  # -> array([0.0, 0.0, ..., 7.3, ...])
+        """
+        message_words = clean_words(message)
+
+        keyword_scores = numpy.zeros(len(self.turns))
+        for turn_index in range(len(self.turns)):
+            keyword_scores[turn_index] = self._bm25_score(message_words, self.turn_words[turn_index])
+        return keyword_scores
+
+    def _bm25_score(self, message_words, turn_words):
+        """BM25 score of one turn for the message words.
+
+        Args:
+            message_words (list of str): Cleaned message words (each once).
+            turn_words (list of str): Cleaned turn words (repeats kept).
+
+        Returns:
+            float: 0 or more.
+
+        Example:
+            self._bm25_score(["turtle"], ["nate", "turtle", "turtle"])  # -> about 6.0
+        """
+        if len(turn_words) == 0:
+            return 0.0
+
+        length_factor = 1 - BM25_LENGTH_CORRECTION + BM25_LENGTH_CORRECTION * len(turn_words) / self.average_turn_length
+
+        total_score = 0.0
+        for word in message_words:
+            word_count = turn_words.count(word)
+            if word_count == 0:
+                continue
+            repeat_part = word_count * (BM25_WORD_REPEAT_LIMIT + 1) / (word_count + BM25_WORD_REPEAT_LIMIT * length_factor)
+            total_score = total_score + self.word_rarity.get(word, 0.0) * repeat_part
+
+        return total_score
+
+    def _count_word_rarity(self):
+        """Count how rare each word is among the turns (BM25's "inverse document frequency").
+
+        rarity = log(1 + (number of turns - turns with the word + 0.5) / (turns with the word + 0.5))
+
+        Returns:
+            dict: {word: rarity}. A word in almost every turn gets a rarity close to 0.
+
+        Example:
+            self._count_word_rarity()["turtle"]  # -> 4.9 (in few turns)
+        """
+        # In how many turns each word appears (once per turn).
+        turns_per_word = {}
+        for words in self.turn_words:
+            for word in set(words):
+                if word not in turns_per_word:
+                    turns_per_word[word] = 0
+                turns_per_word[word] = turns_per_word[word] + 1
+
+        number_of_turns = len(self.turn_words)
+        word_rarity = {}
+        for word in turns_per_word:
+            turns_with_word = turns_per_word[word]
+            word_rarity[word] = math.log(1 + (number_of_turns - turns_with_word + 0.5) / (turns_with_word + 0.5))
+        return word_rarity
+
+    def _rank_turns(self, scores, keep_zero_scores):
+        """Sort turns from best to worst score.
+
+        Args:
+            scores (numpy.ndarray): One score per turn.
+            keep_zero_scores (bool): False = drop turns scoring 0 or less (keyword
+                search: no shared word means not found). True = keep every turn.
+
+        Returns:
+            list of tuple: (turn index, score), best first. Equal scores keep the
+                OLDER turn first, so age never gives an advantage to new turns.
+
+        Example:
+            self._rank_turns(numpy.array([0.1, 0.9, 0.0]), keep_zero_scores=False)
+            # -> [(1, 0.9), (0, 0.1)]
+        """
+        ranked_turns = []
+        for turn_index in range(len(scores)):
+            score = float(scores[turn_index])
+            if not keep_zero_scores and score <= 0:
+                continue
+            ranked_turns.append((turn_index, score))
+
+        # Best score first; for equal scores the smaller turn index (older) first.
+        ranked_turns.sort(key=self._sort_key_best_first)
+        return ranked_turns
+
+    def _sort_key_best_first(self, ranked_turn):
+        """Sorting key: higher score first, then the older turn first.
+
+        Args:
+            ranked_turn (tuple): (turn index, score).
+
+        Returns:
+            tuple: (minus score, turn index), so a normal sort puts the best first.
+
+        Example:
+            self._sort_key_best_first((12, 0.8))  # -> (-0.8, 12)
+        """
+        turn_index, score = ranked_turn
+        return (-score, turn_index)
+
+    def _combine_rankings(self, rankings):
+        """Combine several ranked lists into one ("reciprocal rank fusion").
+
+        Each turn gets 1 / (fusion constant + rank) from every list it is in, and
+        the parts are added. A turn near the top of both lists wins; a turn at the
+        top of only one list still scores well. No tuning of score sizes is needed.
+
+        Args:
+            rankings (list of list of tuple): Lists from _rank_turns, best first.
+
+        Returns:
+            list of tuple: (turn index, combined score), best first.
+
+        Example:
+            meaning list [(7, 0.6), (3, 0.5)] and keyword list [(3, 8.1)]
+            -> turn 3: 1/62 + 1/61, turn 7: 1/61  -> [(3, 0.0325), (7, 0.0164)]
+        """
+        combined_scores = {}
+        for ranking in rankings:
+            for rank_position in range(len(ranking)):
+                turn_index = ranking[rank_position][0]
+                rank = rank_position + 1
+                if turn_index not in combined_scores:
+                    combined_scores[turn_index] = 0.0
+                combined_scores[turn_index] = combined_scores[turn_index] + 1.0 / (self.fusion_constant + rank)
+
+        combined_ranking = []
+        for turn_index in combined_scores:
+            combined_ranking.append((turn_index, combined_scores[turn_index]))
+
+        combined_ranking.sort(key=self._sort_key_best_first)
+        return combined_ranking
+
+    def _make_result(self, rank, turn_index, score, meaning_similarity, keyword_score):
+        """Build one search result.
+
+        Args:
+            rank (int): 1 = best.
+            turn_index (int): The turn's position in self.turns.
+            score (float): The score used for ranking.
+            meaning_similarity (float): The turn's meaning similarity to the message.
+            keyword_score (float): The turn's BM25 score.
+
+        Returns:
+            dict: See search().
+
+        Example:
+            self._make_result(1, 212, 0.033, 0.61, 7.3)
+        """
+        turn = self.turns[turn_index]
+        result = {
+            "rank": rank,
+            "turn_number": turn["turn_number"],
+            "score": score,
+            "meaning_similarity": meaning_similarity,
+            "keyword_score": keyword_score,
+            "date_text": self._format_date(self.turn_dates[turn_index]),
+            "days_ago": self._days_ago(turn_index),
+            "speaker": turn["speaker"],
+            "text": turn["text"],
+        }
+        return result
+
+    def _days_ago(self, turn_index):
+        """How many days before "today" (the newest date) a turn was said.
+
+        Args:
+            turn_index (int): The turn's position in self.turns.
+
+        Returns:
+            int or None: Days (0 = the newest day), or None if a date is unknown.
+
+        Example:
+            self._days_ago(12)  # -> 284
+        """
+        turn_date = self.turn_dates[turn_index]
+        if turn_date is None or self.today is None:
+            return None
+        return (self.today.date() - turn_date.date()).days
+
+    def _find_age_group(self, turn_index):
+        """Which third of the conversation a turn is in, by position (oldest, middle, newest).
+
+        Position is used (not days), so the three groups always hold the same
+        number of turns, even when sessions are spread unevenly in time.
+
+        Args:
+            turn_index (int): The turn's position in self.turns.
+
+        Returns:
+            str: One of AGE_GROUP_NAMES.
+
+        Example:
+            self._find_age_group(10)   # -> "oldest third" (in a 629-turn conversation)
+            self._find_age_group(600)  # -> "newest third"
+        """
+        position = turn_index / len(self.turns)
+        if position < 1 / 3:
+            return "oldest third"
+        if position < 2 / 3:
+            return "middle third"
+        return "newest third"
+
+    def _any_evidence_found(self, evidence_turn_numbers, found_turn_numbers):
+        """True if at least one evidence turn is among the found turns.
+
+        Args:
+            evidence_turn_numbers (list of int): The question's evidence turns.
+            found_turn_numbers (list of int): The turns the search returned.
+
+        Returns:
+            bool.
+
+        Example:
+            self._any_evidence_found([12, 40], [5, 12, 99])  # -> True
+        """
+        for evidence_turn_number in evidence_turn_numbers:
+            if evidence_turn_number in found_turn_numbers:
+                return True
+        return False
+
+    def _make_empty_counter(self):
+        """An empty counter for one age group (or the overall total).
+
+        Returns:
+            dict: questions 0, no age range yet, 0 hits per search kind.
+
+        Example:
+            self._make_empty_counter()["hits"]  # -> {"meaning": 0, "keyword": 0, "both": 0}
+        """
+        hits = {}
+        for search_kind in SEARCH_KIND_CHOICES:
+            hits[search_kind] = 0
+
+        counter = {
+            "questions": 0,
+            "oldest_days_ago": None,
+            "newest_days_ago": None,
+            "hits": hits,
+            "hit_rates": {},
+        }
+        return counter
+
+    def _widen_age_range(self, counter, days_ago):
+        """Widen a group's "days ago" range so it includes one more question.
+
+        Args:
+            counter (dict): From _make_empty_counter.
+            days_ago (int or None): The question's evidence age. None is ignored.
+
+        Returns:
+            None. The counter is changed.
+
+        Example:
+            self._widen_age_range(groups["oldest third"], 280)
+        """
+        if days_ago is None:
+            return
+        if counter["oldest_days_ago"] is None or days_ago > counter["oldest_days_ago"]:
+            counter["oldest_days_ago"] = days_ago
+        if counter["newest_days_ago"] is None or days_ago < counter["newest_days_ago"]:
+            counter["newest_days_ago"] = days_ago
+
+    def _fill_hit_rates(self, counter):
+        """Turn hit counts into hit rates in percent (0 when there are no questions).
+
+        Args:
+            counter (dict): From _make_empty_counter, with its counts filled in.
+
+        Returns:
+            None. counter["hit_rates"] is filled.
+
+        Example:
+            8 hits of 10 questions -> 80.0
+        """
+        for search_kind in SEARCH_KIND_CHOICES:
+            if counter["questions"] == 0:
+                counter["hit_rates"][search_kind] = 0.0
+            else:
+                counter["hit_rates"][search_kind] = 100.0 * counter["hits"][search_kind] / counter["questions"]
+
+    def _print_table_line(self, label, counter):
+        """Print one line of the age check table.
+
+        Args:
+            label (str): The line's name, for example "oldest third (284-150 days ago)".
+            counter (dict): A filled counter.
+
+        Returns:
+            None.
+
+        Example:
+            self._print_table_line("all questions", overall)
+        """
+        rates = counter["hit_rates"]
+        print(
+            f"{label:<34}{counter['questions']:>10}"
+            f"{rates['keyword']:>10.1f}%{rates['meaning']:>10.1f}%{rates['both']:>10.1f}%"
+        )
+
+    def _format_age_range(self, counter):
+        """Text for a group's age range, for example "284-150 days ago".
+
+        Args:
+            counter (dict): A filled counter.
+
+        Returns:
+            str: The range, or "no dates" when none are known.
+
+        Example:
+            self._format_age_range({"oldest_days_ago": 284, "newest_days_ago": 150, ...})  # -> "284-150 days ago"
+        """
+        if counter["oldest_days_ago"] is None:
+            return "no dates"
+        return f"{counter['oldest_days_ago']}-{counter['newest_days_ago']} days ago"
+
+    def _format_date(self, date_value):
+        """Short date text, for example "8 May 2023".
+
+        Args:
+            date_value (datetime or None).
+
+        Returns:
+            str: The date, or "unknown date".
+
+        Example:
+            self._format_date(datetime(2023, 5, 8))  # -> "8 May 2023"
+        """
+        if date_value is None:
+            return "unknown date"
+        return f"{date_value.day} {date_value.strftime('%B %Y')}"
+
+    def _format_days_ago(self, days_ago):
+        """Short text for an age, for example "284 days ago" or "today".
+
+        Args:
+            days_ago (int or None).
+
+        Returns:
+            str.
+
+        Example:
+            self._format_days_ago(0)    # -> "today"
+            self._format_days_ago(284)  # -> "284 days ago"
+        """
+        if days_ago is None:
+            return "age unknown"
+        if days_ago == 0:
+            return "today"
+        if days_ago == 1:
+            return "1 day ago"
+        return f"{days_ago} days ago"
+
+    def _list_turn_numbers(self, results):
+        """The turn numbers of a list of results, in order.
+
+        Args:
+            results (list of dict): From search().
+
+        Returns:
+            list of int.
+
+        Example:
+            self._list_turn_numbers(results)  # -> [212, 13, 590]
+        """
+        turn_numbers = []
+        for result in results:
+            turn_numbers.append(result["turn_number"])
+        return turn_numbers
+
+    def _shorten(self, text, maximum_characters):
+        """Cut a long text and add "..." so each printed line stays short.
+
+        Args:
+            text (str): Any text.
+            maximum_characters (int): More than 3.
+
+        Returns:
+            str: The text, cut if longer than maximum_characters.
+
+        Example:
+            self._shorten("a very long sentence", 10)  # -> "a very ..."
+        """
+        if len(text) <= maximum_characters:
+            return text
+        return text[: maximum_characters - 3] + "..."
+
+    def _print(self, function_name, message):
+        """Print one line saying which function is speaking, only when verbose is on.
+
+        Args:
+            function_name (str): The function's name, shown in square brackets.
+            message (str): What to print.
+
+        Returns:
+            None.
+        """
+        if self.verbose:
+            tqdm.write(f"[AnytimeSearch.{function_name}] {message}")
+
+
+# ======================================================================
+# Running from the terminal
+# ======================================================================
+def parse_arguments():
+    """Read the terminal options (python -m graph.anytime_search --help shows them all).
+
+    Returns:
+        argparse.Namespace: mode, question, conversation_index, search_kind,
+            top_k, context_turns_before, show_window, embedding_model, verbose.
+
+    Example:
+        arguments = parse_arguments()
+    """
+    parser = argparse.ArgumentParser(
+        description="Graph version 2, step 1: search every turn of a LoCoMo conversation "
+                    "by meaning and keywords, with no age in the score."
+    )
+    parser.add_argument(
+        "--mode",
+        choices=MODE_CHOICES,
+        default="ask",
+        help="ask = type messages and see the turns found; "
+             "age-check = are old memories found as often as new ones? (default: ask)",
+    )
+    parser.add_argument(
+        "--question",
+        default=None,
+        help="Only with --mode ask: search this one message and stop. "
+             "Without it, you can type messages one after another.",
+    )
+    parser.add_argument(
+        "--conversation-index",
+        type=int,
+        default=config.ANYTIME_CONVERSATION_INDEX,
+        help=f"Which LoCoMo development conversation (0 = conv-48, 1 = conv-42, 2 = conv-41). "
+             f"(default: {config.ANYTIME_CONVERSATION_INDEX})",
+    )
+    parser.add_argument(
+        "--search-kind",
+        choices=SEARCH_KIND_CHOICES,
+        default=config.ANYTIME_SEARCH_KIND,
+        help=f"Only with --mode ask: meaning, keyword or both. The age check always "
+             f"compares all three. (default: {config.ANYTIME_SEARCH_KIND})",
+    )
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=config.ANYTIME_TOP_K,
+        help=f"How many turns to return / count as found. (default: {config.ANYTIME_TOP_K})",
+    )
+    parser.add_argument(
+        "--context-turns-before",
+        type=int,
+        default=config.ANYTIME_CONTEXT_TURNS_BEFORE,
+        help=f"How many earlier turns are added to each turn before it is turned into numbers. "
+             f"(default: {config.ANYTIME_CONTEXT_TURNS_BEFORE})",
+    )
+    parser.add_argument(
+        "--show-window",
+        type=int,
+        default=config.ANYTIME_SHOW_WINDOW,
+        help=f"Only with --mode ask: also show this many turns before and after each result. "
+             f"(default: {config.ANYTIME_SHOW_WINDOW})",
+    )
+    parser.add_argument(
+        "--embedding-model",
+        default=config.EMBEDDING_MODEL_NAME,
+        help=f"A sentence-transformers model name, to compare models. "
+             f"(default: {config.EMBEDDING_MODEL_NAME})",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        help="Print what every function receives and returns.",
+    )
+    return parser.parse_args()
+
+
+def load_conversation(conversation_index):
+    """Load one LoCoMo development conversation.
+
+    Args:
+        conversation_index (int): 0 or more, below the number of development conversations.
+
+    Returns:
+        dict: The conversation in the common format.
+
+    Raises:
+        ValueError: If the index is too large.
+
+    Example:
+        conversation = load_conversation(1)  # conv-42
+    """
+    dev_conversations = load_split("locomo", "dev")
+    if conversation_index < 0 or conversation_index >= len(dev_conversations):
+        raise ValueError(
+            f"--conversation-index {conversation_index} is not valid: there are "
+            f"{len(dev_conversations)} development conversations (0 to {len(dev_conversations) - 1})."
+        )
+    return dev_conversations[conversation_index]
+
+
+def run_ask_mode(anytime_search, arguments):
+    """Search one message (--question) or let the user type messages until an empty line.
+
+    Args:
+        anytime_search (AnytimeSearch): The search.
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None.
+
+    Example:
+        run_ask_mode(anytime_search, arguments)
+    """
+    # One message given in the terminal: search it and stop.
+    if arguments.question is not None:
+        results = anytime_search.search(arguments.question, arguments.search_kind, arguments.top_k)
+        anytime_search.show_results(arguments.question, results, arguments.show_window)
+        return
+
+    # Otherwise: type messages one after another.
+    print()
+    print(f"Type a message and press Enter (search: {arguments.search_kind}, top {arguments.top_k}).")
+    print("Press Enter on an empty line to stop.")
+    while True:
+        try:
+            message = input("\nMessage> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+
+        if message == "":
+            break
+
+        results = anytime_search.search(message, arguments.search_kind, arguments.top_k)
+        anytime_search.show_results(message, results, arguments.show_window)
+
+
+def run_age_check_mode(anytime_search, conversation, arguments):
+    """Run the age check, print the table and save the full results.
+
+    Args:
+        anytime_search (AnytimeSearch): The search.
+        conversation (dict): The conversation (its questions are used).
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None. The results are saved in config.ANYTIME_RESULTS_FOLDER.
+
+    Example:
+        run_age_check_mode(anytime_search, conversation, arguments)
+    """
+    age_check_summary = anytime_search.run_age_check(conversation["questions"], arguments.top_k)
+    anytime_search.show_age_check(age_check_summary)
+
+    # Save everything (including every question's result) for later comparison.
+    safe_model_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
+    file_name = (
+        f"{conversation['conversation_id']}_age_check_top{arguments.top_k}"
+        f"_context{arguments.context_turns_before}_{safe_model_name}.json"
+    )
+    output_path = config.ANYTIME_RESULTS_FOLDER / file_name
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as output_file:
+        json.dump(age_check_summary, output_file, indent=2, ensure_ascii=False)
+
+    print(f"Saved: {config.show_path(output_path)}")
+
+
+def main():
+    """Load the conversation, build the search, then run the chosen mode.
+
+    Returns:
+        None.
+
+    Example:
+        python -m graph.anytime_search --mode age-check
+    """
+    arguments = parse_arguments()
+
+    # The embedding model must be set before the shared embedder is made.
+    config.EMBEDDING_MODEL_NAME = arguments.embedding_model
+
+    print("Loading the LoCoMo conversation...")
+    conversation = load_conversation(arguments.conversation_index)
+
+    anytime_search = AnytimeSearch(
+        conversation,
+        context_turns_before=arguments.context_turns_before,
+        verbose=arguments.verbose,
+    )
+    anytime_search.show_summary()
+
+    if arguments.mode == "ask":
+        run_ask_mode(anytime_search, arguments)
+    else:
+        run_age_check_mode(anytime_search, conversation, arguments)
+
+
+if __name__ == "__main__":
+    main()

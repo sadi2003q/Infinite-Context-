@@ -454,6 +454,40 @@ EMBEDDING_BATCH_SIZE = 64
 # turned into numbers twice (one file per embedding model).
 EMBEDDING_CACHE_FOLDER = GRAPH_RESULTS_FOLDER / "embedding_cache"
 
+# ------------------------------------------------------------------
+# Graph version 2, step 1: anytime search over every turn
+# (graph/anytime_search.py; plan in claude/graph_v2_final_plan.md)
+# ------------------------------------------------------------------
+# Every original turn is searched directly, by meaning and by keywords, with no
+# age anywhere in the score. This is the foundation: a turn from 9 months ago
+# and a turn from 9 days ago are found the same way.
+
+# Which LoCoMo development conversation to load (0 = conv-48, 1 = conv-42, 2 = conv-41).
+# conv-42 (629 turns) is the one used in the earlier Stage 4 and Stage 5 results.
+ANYTIME_CONVERSATION_INDEX = 1
+
+# How to search: "meaning" (embedding model), "keyword" (BM25) or "both"
+# (the two ranked lists are combined, see ANYTIME_FUSION_CONSTANT).
+ANYTIME_SEARCH_KIND = "both"
+
+# How many turns the search returns (and how many count as a hit in the age check).
+ANYTIME_TOP_K = 10
+
+# A short turn such as "Yes, that one!" means little alone, so each turn is turned
+# into numbers together with this many turns before it.
+ANYTIME_CONTEXT_TURNS_BEFORE = 1
+
+# When showing a result, also show this many turns before and after it (display only).
+ANYTIME_SHOW_WINDOW = 0
+
+# Combining the meaning list and the keyword list ("reciprocal rank fusion"):
+# each turn gets 1 / (this number + its rank) from every list it is in.
+# 60 is the usual value; a bigger number makes lower ranks count a bit more.
+ANYTIME_FUSION_CONSTANT = 60
+
+# Where the age check saves its results.
+ANYTIME_RESULTS_FOLDER = GRAPH_RESULTS_FOLDER / "anytime_search"
+
 # Graph search with meaning-based starting nodes: the node names most similar in
 # meaning to the question become extra starting nodes (next to the nodes whose
 # words match the question exactly). At most this many, each at least this similar.
