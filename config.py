@@ -477,6 +477,14 @@ ANYTIME_TOP_K = 10
 # into numbers together with this many turns before it.
 ANYTIME_CONTEXT_TURNS_BEFORE = 1
 
+# Neighbouring turns look alike (each is read with the turn before it), so one
+# moment of the chat can fill several result slots. A turn this close (in turns)
+# to a better result counts as the same moment and is skipped, freeing the slot
+# for another part of the conversation. 0 = no merging.
+# Example (1): turns 341 and 342 were both in the top 10 -> now only 341 is kept,
+# and it stands for turns 340-342.
+ANYTIME_MERGE_DISTANCE = 1
+
 # When showing a result, also show this many turns before and after it (display only).
 ANYTIME_SHOW_WINDOW = 0
 

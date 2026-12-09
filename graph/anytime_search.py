@@ -46,6 +46,7 @@ turn's numbers are cached (config.EMBEDDING_CACHE_FOLDER), so the second run is 
 
 Public functions of AnytimeSearch (call these from other files):
     show_summary(), search(message, search_kind, top_k), show_results(message, results, show_window),
+    (search keeps the best top_k MOMENTS: a turn right next to a better result is skipped),
     run_age_check(questions, top_k), show_age_check(age_check_summary)
 
 Private functions (start with "_"): small steps used inside the class.
@@ -93,6 +94,8 @@ class AnytimeSearch:
             turn before it is turned into numbers.
         fusion_constant (int): The constant of the list combining (see
             config.ANYTIME_FUSION_CONSTANT).
+        merge_distance (int): Turns this close to a better result are the same
+            "moment" and are skipped (see config.ANYTIME_MERGE_DISTANCE).
         verbose (bool): If True, every function prints what it received and returned.
         turn_dates (list of datetime or None): The date of every turn (None if
             the date could not be read).
@@ -115,6 +118,7 @@ class AnytimeSearch:
         conversation,
         context_turns_before=config.ANYTIME_CONTEXT_TURNS_BEFORE,
         fusion_constant=config.ANYTIME_FUSION_CONSTANT,
+        merge_distance=config.ANYTIME_MERGE_DISTANCE,
         verbose=False,
     ):
         """Get the search ready: read the dates, turn every turn into numbers, count word rarity.
@@ -126,6 +130,9 @@ class AnytimeSearch:
                 1 = each turn together with the turn before it.
                 Default: config.ANYTIME_CONTEXT_TURNS_BEFORE.
             fusion_constant (int): More than 0. Default: config.ANYTIME_FUSION_CONSTANT.
+            merge_distance (int): 0 or more. A turn this close (in turns) to a
+                better result is skipped, because it belongs to the same moment.
+                0 = no merging. Default: config.ANYTIME_MERGE_DISTANCE.
             verbose (bool): If True, every function prints what it received and
                 returned. Default: False.
 
@@ -133,8 +140,8 @@ class AnytimeSearch:
             None.
 
         Raises:
-            ValueError: If the conversation has no turns, context_turns_before is
-                below 0, or fusion_constant is 0 or less.
+            ValueError: If the conversation has no turns, context_turns_before or
+                merge_distance is below 0, or fusion_constant is 0 or less.
 
         Example:
             anytime_search = AnytimeSearch(conversation, context_turns_before=1, verbose=True)
@@ -146,11 +153,14 @@ class AnytimeSearch:
             raise ValueError(f"context_turns_before must be 0 or more, not {context_turns_before}")
         if fusion_constant <= 0:
             raise ValueError(f"fusion_constant must be more than 0, not {fusion_constant}")
+        if merge_distance < 0:
+            raise ValueError(f"merge_distance must be 0 or more, not {merge_distance}")
 
         self.conversation_id = conversation["conversation_id"]
         self.turns = conversation["turns"]
         self.context_turns_before = context_turns_before
         self.fusion_constant = fusion_constant
+        self.merge_distance = merge_distance
         self.verbose = verbose
 
         # Step 1: read every turn's date and find "today" (the newest date).
@@ -217,6 +227,7 @@ class AnytimeSearch:
         print(f"Today:           {self._format_date(self.today)} (newest session)")
         print(f"Embedding model: {config.EMBEDDING_MODEL_NAME}")
         print(f"Context turns:   each turn is read with {self.context_turns_before} turn(s) before it")
+        print(f"Merging:         turns within {self.merge_distance} of a better result count as the same moment")
 
     def search(self, message, search_kind=config.ANYTIME_SEARCH_KIND, top_k=config.ANYTIME_TOP_K):
         """Find the turns most related to a message, from any time in the conversation.
@@ -232,7 +243,9 @@ class AnytimeSearch:
                 rank (int, from 1), turn_number (int), score (float, the score
                 used for ranking), meaning_similarity (float, -1 to 1),
                 keyword_score (float, 0 or more), date_text (str), days_ago
-                (int or None), speaker (str), text (str).
+                (int or None), speaker (str), text (str), covered_turn_numbers
+                (list of int: the turn plus its neighbours within merge_distance,
+                which are the same moment).
 
         Raises:
             ValueError: If the message is empty, search_kind is unknown or top_k is below 1.
@@ -266,12 +279,22 @@ class AnytimeSearch:
             keyword_ranking = self._rank_turns(keyword_scores, keep_zero_scores=False)
             ranked_turns = self._combine_rankings([meaning_ranking, keyword_ranking])
 
-        # Step 3: build the results for the best top_k turns.
+        # Step 3: go down the ranked list and keep the best top_k MOMENTS.
+        # A turn right next to a turn already kept is the same moment, so it is
+        # skipped; its slot goes to another part of the conversation instead.
         results = []
-        for rank_position in range(min(top_k, len(ranked_turns))):
-            turn_index, score = ranked_turns[rank_position]
+        kept_turn_indexes = []
+        for ranked_turn in ranked_turns:
+            if len(results) >= top_k:
+                break
+
+            turn_index, score = ranked_turn
+            if self._is_same_moment(turn_index, kept_turn_indexes):
+                continue
+
+            kept_turn_indexes.append(turn_index)
             result = self._make_result(
-                rank=rank_position + 1,
+                rank=len(results) + 1,
                 turn_index=turn_index,
                 score=score,
                 meaning_similarity=float(meaning_similarities[turn_index]),
@@ -313,10 +336,12 @@ class AnytimeSearch:
                 f"meaning {result['meaning_similarity']:.2f} | keyword {result['keyword_score']:.1f}"
             )
 
-            # The turns before the result (window), the result itself, the turns after.
+            # The turns before the result, the result itself, the turns after.
+            # At least the merged neighbours are shown, since they are part of the moment.
+            visible_window = max(show_window, self.merge_distance)
             turn_index = result["turn_number"]
-            first_index = max(0, turn_index - show_window)
-            last_index = min(len(self.turns) - 1, turn_index + show_window)
+            first_index = max(0, turn_index - visible_window)
+            last_index = min(len(self.turns) - 1, turn_index + visible_window)
             for shown_index in range(first_index, last_index + 1):
                 shown_turn = self.turns[shown_index]
                 marker = ">>" if shown_index == turn_index else "  "
@@ -327,8 +352,9 @@ class AnytimeSearch:
         """Check whether old evidence is found as often as new evidence, for all three search kinds.
 
         For every question with evidence turns (abstention questions are skipped),
-        each search kind returns its top_k turns. The question is a "hit" when at
-        least one evidence turn is among them. The question's age group comes
+        each search kind returns its top_k moments. The question is a "hit" when at
+        least one evidence turn is inside one of them (the kept turn or a merged
+        neighbour within merge_distance). The question's age group comes
         from its OLDEST evidence turn: the conversation's turns are split into
         three equal parts by position (oldest, middle, newest third).
 
@@ -386,7 +412,7 @@ class AnytimeSearch:
 
             for search_kind in SEARCH_KIND_CHOICES:
                 results = self.search(question["question"], search_kind=search_kind, top_k=top_k)
-                found_turn_numbers = self._list_turn_numbers(results)
+                found_turn_numbers = self._list_covered_turn_numbers(results)
                 is_hit = self._any_evidence_found(question["evidence_turn_numbers"], found_turn_numbers)
                 question_record["hit"][search_kind] = is_hit
 
@@ -415,6 +441,7 @@ class AnytimeSearch:
             "conversation_id": self.conversation_id,
             "top_k": top_k,
             "context_turns_before": self.context_turns_before,
+            "merge_distance": self.merge_distance,
             "embedding_model": config.EMBEDDING_MODEL_NAME,
             "number_of_questions": len(usable_questions),
             "groups": groups,
@@ -733,8 +760,51 @@ class AnytimeSearch:
             "days_ago": self._days_ago(turn_index),
             "speaker": turn["speaker"],
             "text": turn["text"],
+            "covered_turn_numbers": self._covered_turn_numbers(turn_index),
         }
         return result
+
+    def _is_same_moment(self, turn_index, kept_turn_indexes):
+        """True if a turn is within merge_distance turns of a turn already kept.
+
+        Args:
+            turn_index (int): The turn being considered.
+            kept_turn_indexes (list of int): Turns already kept, better ones first.
+
+        Returns:
+            bool: True = skip it (same moment as a better result).
+
+        Example:
+            with merge_distance 1:
+            self._is_same_moment(342, [341, 50])  # -> True  (right next to 341)
+            self._is_same_moment(345, [341, 50])  # -> False
+        """
+        for kept_turn_index in kept_turn_indexes:
+            if abs(turn_index - kept_turn_index) <= self.merge_distance:
+                return True
+        return False
+
+    def _covered_turn_numbers(self, turn_index):
+        """The turn numbers one result stands for: the turn and its neighbours within merge_distance.
+
+        Args:
+            turn_index (int): The kept turn.
+
+        Returns:
+            list of int: In time order, inside the conversation.
+
+        Example:
+            with merge_distance 1:
+            self._covered_turn_numbers(342)  # -> [341, 342, 343]
+            self._covered_turn_numbers(0)    # -> [0, 1]
+        """
+        first_index = max(0, turn_index - self.merge_distance)
+        last_index = min(len(self.turns) - 1, turn_index + self.merge_distance)
+
+        covered_turn_numbers = []
+        for covered_index in range(first_index, last_index + 1):
+            covered_turn_numbers.append(self.turns[covered_index]["turn_number"])
+        return covered_turn_numbers
 
     def _days_ago(self, turn_index):
         """How many days before "today" (the newest date) a turn was said.
@@ -943,6 +1013,25 @@ class AnytimeSearch:
             turn_numbers.append(result["turn_number"])
         return turn_numbers
 
+    def _list_covered_turn_numbers(self, results):
+        """Every turn number the results stand for (kept turns plus merged neighbours).
+
+        Args:
+            results (list of dict): From search().
+
+        Returns:
+            list of int: No repeats.
+
+        Example:
+            self._list_covered_turn_numbers(results)  # -> [341, 342, 343, 49, 50, 51]
+        """
+        covered_turn_numbers = []
+        for result in results:
+            for turn_number in result["covered_turn_numbers"]:
+                if turn_number not in covered_turn_numbers:
+                    covered_turn_numbers.append(turn_number)
+        return covered_turn_numbers
+
     def _shorten(self, text, maximum_characters):
         """Cut a long text and add "..." so each printed line stays short.
 
@@ -982,7 +1071,8 @@ def parse_arguments():
 
     Returns:
         argparse.Namespace: mode, question, conversation_index, search_kind,
-            top_k, context_turns_before, show_window, embedding_model, verbose.
+            top_k, context_turns_before, merge_distance, show_window,
+            embedding_model, verbose.
 
     Example:
         arguments = parse_arguments()
@@ -1030,6 +1120,13 @@ def parse_arguments():
         default=config.ANYTIME_CONTEXT_TURNS_BEFORE,
         help=f"How many earlier turns are added to each turn before it is turned into numbers. "
              f"(default: {config.ANYTIME_CONTEXT_TURNS_BEFORE})",
+    )
+    parser.add_argument(
+        "--merge-distance",
+        type=int,
+        default=config.ANYTIME_MERGE_DISTANCE,
+        help=f"Turns this close to a better result count as the same moment and are skipped "
+             f"(0 = no merging). (default: {config.ANYTIME_MERGE_DISTANCE})",
     )
     parser.add_argument(
         "--show-window",
@@ -1134,7 +1231,7 @@ def run_age_check_mode(anytime_search, conversation, arguments):
     safe_model_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
     file_name = (
         f"{conversation['conversation_id']}_age_check_top{arguments.top_k}"
-        f"_context{arguments.context_turns_before}_{safe_model_name}.json"
+        f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}_{safe_model_name}.json"
     )
     output_path = config.ANYTIME_RESULTS_FOLDER / file_name
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1164,6 +1261,7 @@ def main():
     anytime_search = AnytimeSearch(
         conversation,
         context_turns_before=arguments.context_turns_before,
+        merge_distance=arguments.merge_distance,
         verbose=arguments.verbose,
     )
     anytime_search.show_summary()
