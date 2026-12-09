@@ -531,6 +531,30 @@ ANYTIME_BUDGET_SEARCH_TOP_K = 60
 # The keyword weights --mode weight-sweep compares.
 ANYTIME_SWEEP_KEYWORD_WEIGHTS = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1, 0.0]
 
+# Answer check (graph/answer_checker.py): models read ONLY the searched memory,
+# within this many tokens, and answer; the judge (JUDGE_MODEL_NAME) marks them.
+ANSWER_CHECK_TOKEN_BUDGET = 300
+
+# The small answer model (about 8 billion parameters). Check that Groq still
+# offers it with:  python -m harness.check_groq_models
+ANSWER_CHECK_SMALL_MODEL_NAME = "llama-3.1-8b-instant"
+
+# Which models answer: "small" (above) and/or "main" (MAIN_MODEL_NAME, Qwen 27B).
+ANSWER_CHECK_MODELS = ["small", "main"]
+
+# Which searches build the memory ("all" = meaning + notes + keyword; needs --use-notes).
+ANSWER_CHECK_SEARCH_KINDS = ["all"]
+
+# Which questions: "reworded" (from probe-check, the harder test) or "original".
+ANSWER_CHECK_QUESTIONS = "reworded"
+
+# 0 = every question; more than 0 = only N, spread evenly (a quick, cheap try).
+ANSWER_CHECK_MAX_QUESTIONS = 0
+
+# Settings for answer models other than the main model (short, steady answers).
+ANSWER_CHECK_TEMPERATURE = 0.0
+ANSWER_CHECK_MAX_OUTPUT_TOKENS = 256
+
 # Where the age check saves its results.
 ANYTIME_RESULTS_FOLDER = GRAPH_RESULTS_FOLDER / "anytime_search"
 

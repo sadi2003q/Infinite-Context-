@@ -27,6 +27,10 @@ Two modes:
                (graph/reworded_probes.py). This is the real "any corner" test:
                can old memories be found when the new message uses different
                words? One helper call per question, made once and saved.
+    answer-check  Can a model ANSWER from the small memory the search gives it?
+               Each question's memory is built within a token budget (default 300),
+               a small model and Qwen 27B answer from it alone, and the judge marks
+               the answers (graph/answer_checker.py). Saved and resumable.
     weight-sweep  No Groq calls: runs the age check on the original AND the saved
                reworded questions for several keyword weights (how much the
                keyword list counts next to the meaning list), to pick the weight
@@ -57,6 +61,11 @@ How to run (from the project folder, with the memory-harness environment on):
     python -m graph.anytime_search \
         --mode weight-sweep
 
+    python -m graph.anytime_search \
+        --mode answer-check \
+        --use-notes \
+        --max-answer-questions 20
+
 Step 2 (notes as a second way in): add --use-notes to any mode. The helper model
 first turns every turn into short, self-contained notes ("Nate adopted a third
 turtle."), one call per turn, saved after each turn and resumed if stopped
@@ -86,6 +95,8 @@ turn's numbers are cached (config.EMBEDDING_CACHE_FOLDER), so the second run is 
 
 Public functions of AnytimeSearch (call these from other files):
     show_summary(), search(message, search_kind, top_k), show_results(message, results, show_window),
+    build_context(message, search_kind, budget), find_memory_age_group(evidence_turn_numbers),
+    evidence_is_inside(evidence_turn_numbers, turn_numbers),
     (search keeps the best top_k MOMENTS: a turn right next to a better result is skipped),
     run_age_check(questions, top_k), show_age_check(age_check_summary)
 
@@ -104,11 +115,13 @@ from tqdm import tqdm
 import config
 from data.benchmark_format import load_split
 from graph.graph_search import clean_words
+from graph.answer_checker import AnswerChecker
 from graph.note_extractor import NoteExtractor
 from graph.reworded_probes import RewordedProbeMaker
 from graph.text_embedder import get_text_embedder
 from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
+from harness.judge_model import JudgeModel
 
 
 # The ways of searching (see config.ANYTIME_SEARCH_KIND):
@@ -123,7 +136,7 @@ NOTE_SEARCH_KINDS = ["notes", "all"]
 SEARCH_KIND_CHOICES = BASE_SEARCH_KINDS + NOTE_SEARCH_KINDS
 
 # The two modes of this script.
-MODE_CHOICES = ["ask", "age-check", "probe-check", "weight-sweep"]
+MODE_CHOICES = ["ask", "age-check", "probe-check", "weight-sweep", "answer-check"]
 
 # The usual BM25 settings (the same values as graph/flat_search.py):
 #   BM25_WORD_REPEAT_LIMIT ("k1") - how fast extra repeats of a word stop adding
@@ -826,6 +839,87 @@ class AnytimeSearch:
             print(line_text)
         print("-" * table_width)
 
+    def build_context(self, message, search_kind, budget, search_top_k=config.ANYTIME_BUDGET_SEARCH_TOP_K):
+        """Search a message and build the memory text a model would get, within a token budget.
+
+        The pieces are chosen in rank order (best first) until the budget is full,
+        then put in TIME order (oldest first), so the model reads the memory as a
+        short story of what happened.
+
+        Args:
+            message (str): The new message or question.
+            search_kind (str): One of self.search_kinds.
+            budget (int): The token budget, more than 0 (about 4 characters per token).
+            search_top_k (int): How many results the search returns before packing.
+                Default: config.ANYTIME_BUDGET_SEARCH_TOP_K.
+
+        Returns:
+            dict: {
+                "context_text": str (the memory text, pieces separated by blank lines),
+                "turn_numbers": list of int (turns whose text or note is inside),
+                "used_tokens": int, "number_of_pieces": int
+            }
+
+        Example:
+            memory = anytime_search.build_context("How are your shelled pets?", "all", 300)
+            print(memory["context_text"])
+            # On 18 March 2022: Nate keeps two turtles as pets.
+            #
+            # On 9 November 2022: Nate got a third turtle.
+        """
+        results = self.search(message, search_kind=search_kind, top_k=search_top_k)
+        packed_pieces = self._collect_pieces_within_budget(results, search_kind, budget)
+
+        # Time order (oldest first) for reading.
+        packed_pieces.sort(key=self._piece_time_key)
+
+        texts = []
+        turn_numbers = []
+        used_tokens = 0
+        for packed_piece in packed_pieces:
+            texts.append(packed_piece["text"])
+            used_tokens = used_tokens + packed_piece["tokens"]
+            for turn_number in packed_piece["turn_numbers"]:
+                turn_numbers.append(turn_number)
+
+        memory = {
+            "context_text": "\n\n".join(texts),
+            "turn_numbers": turn_numbers,
+            "used_tokens": used_tokens,
+            "number_of_pieces": len(packed_pieces),
+        }
+        self._print("build_context", f"{len(packed_pieces)} pieces, {used_tokens} tokens, turns {turn_numbers}")
+        return memory
+
+    def find_memory_age_group(self, evidence_turn_numbers):
+        """Which age group a question belongs to: the third of the conversation holding its OLDEST evidence turn.
+
+        Args:
+            evidence_turn_numbers (list of int): The question's evidence turns (not empty).
+
+        Returns:
+            str: "oldest third", "middle third" or "newest third".
+
+        Example:
+            anytime_search.find_memory_age_group([12, 400])  # -> "oldest third"
+        """
+        return self._find_age_group(min(evidence_turn_numbers))
+
+    def evidence_is_inside(self, evidence_turn_numbers, turn_numbers):
+        """True if at least one evidence turn is among the given turns.
+
+        Args:
+            evidence_turn_numbers (list of int): The question's evidence turns.
+            turn_numbers (list of int): For example the turns inside a built context.
+
+        Returns:
+            bool.
+
+        Example:
+            anytime_search.evidence_is_inside([12], memory["turn_numbers"])  # -> True
+        """
+        return self._any_evidence_found(evidence_turn_numbers, turn_numbers)
+
     def show_miss_report(self, age_check_summary):
         """Print the miss report: hit rates split by question type, evidence turns and wording.
 
@@ -927,12 +1021,6 @@ class AnytimeSearch:
     def _pack_within_budget(self, results, search_kind, budget):
         """Put results into the context in rank order until the token budget is full.
 
-        What one result adds:
-            - "notes" and "all": the turn's best note when it has one (short), otherwise the moment;
-            - other kinds: the moment (the turn and its merged neighbours).
-        Packing stops at the first result that no longer fits, so the order of the
-        search is respected.
-
         Args:
             results (list of dict): From search(), best first.
             search_kind (str): The kind that made the results.
@@ -944,8 +1032,39 @@ class AnytimeSearch:
         Example:
             self._pack_within_budget(results, "notes", 300)  # -> [605, 100, 35, ...]
         """
-        used_tokens = 0
+        packed_pieces = self._collect_pieces_within_budget(results, search_kind, budget)
+
         packed_turn_numbers = []
+        for packed_piece in packed_pieces:
+            for turn_number in packed_piece["turn_numbers"]:
+                packed_turn_numbers.append(turn_number)
+        return packed_turn_numbers
+
+    def _collect_pieces_within_budget(self, results, search_kind, budget):
+        """Take context pieces in rank order until the token budget is full.
+
+        What one result adds (a "piece"):
+            - "notes" and "all": the turn's best note when it has one (short), otherwise the moment;
+            - other kinds: the moment (the turn and its merged neighbours), with its date.
+        Packing stops at the first piece that no longer fits, so the order of the
+        search is respected.
+
+        Args:
+            results (list of dict): From search(), best first.
+            search_kind (str): The kind that made the results.
+            budget (int): The token budget, more than 0.
+
+        Returns:
+            list of dict: The packed pieces in rank order, each with "text",
+                "turn_numbers" (the turns the text stands for), "first_turn_number"
+                (for sorting by time) and "tokens".
+
+        Example:
+            self._collect_pieces_within_budget(results, "all", 300)
+            # -> [{"text": "On 9 November 2022: Nate got a third turtle.", "turn_numbers": [605], ...}, ...]
+        """
+        used_tokens = 0
+        packed_pieces = []
         for result in results:
             piece_text, piece_turn_numbers = self._make_context_piece(result, search_kind)
             piece_tokens = self._count_tokens(piece_text)
@@ -954,10 +1073,15 @@ class AnytimeSearch:
                 break
 
             used_tokens = used_tokens + piece_tokens
-            for turn_number in piece_turn_numbers:
-                packed_turn_numbers.append(turn_number)
+            packed_piece = {
+                "text": piece_text,
+                "turn_numbers": piece_turn_numbers,
+                "first_turn_number": min(piece_turn_numbers),
+                "tokens": piece_tokens,
+            }
+            packed_pieces.append(packed_piece)
 
-        return packed_turn_numbers
+        return packed_pieces
 
     def _make_context_piece(self, result, search_kind):
         """The text one result adds to the context, and which turns that text stands for.
@@ -972,17 +1096,33 @@ class AnytimeSearch:
         Example:
             self._make_context_piece(result, "notes")
             # -> ("On 9 November 2022: Nate got a third turtle.", [605])
+            self._make_context_piece(result, "meaning")
+            # -> ("[9 November 2022]\nJoanna: Wow, a third?\nNate: Yes! ...", [604, 605, 606])
         """
-        # Short note instead of the turn, for the note-based kinds.
+        # Short note instead of the turn, for the note-based kinds (the note carries its date).
         if search_kind in NOTE_SEARCH_KINDS and result["note_text"] is not None:
             return result["note_text"], [result["turn_number"]]
 
-        # Otherwise the whole moment: the turn and its merged neighbours.
-        lines = []
+        # Otherwise the whole moment: its date, then the turn and its merged neighbours.
+        lines = [f"[{result['date_text']}]"]
         for turn_number in result["covered_turn_numbers"]:
             turn = self.turns[turn_number]
             lines.append(f"{turn['speaker']}: {turn['text']}")
         return "\n".join(lines), result["covered_turn_numbers"]
+
+    def _piece_time_key(self, packed_piece):
+        """Sorting key that puts context pieces in time order (oldest first).
+
+        Args:
+            packed_piece (dict): From _collect_pieces_within_budget.
+
+        Returns:
+            int: The piece's first turn number.
+
+        Example:
+            pieces.sort(key=self._piece_time_key)
+        """
+        return packed_piece["first_turn_number"]
 
     def _count_tokens(self, text):
         """Rough token count: about 4 characters per token (a common rule of thumb for English).
@@ -1755,7 +1895,9 @@ def parse_arguments():
         argparse.Namespace: mode, question, conversation_index, search_kind,
             top_k, context_turns_before, merge_distance, show_window,
             embedding_model, keyword_weight, use_notes, note_weight, budgets,
-            sweep_weights, max_probes, fresh_probes, verbose.
+            answer_budget, answer_models, small_model, answer_search_kinds,
+            answer_questions, max_answer_questions, sweep_weights, max_probes,
+            fresh_probes, verbose.
 
     Example:
         arguments = parse_arguments()
@@ -1853,6 +1995,49 @@ def parse_arguments():
         default=config.ANYTIME_TOKEN_BUDGETS,
         help=f"Token budgets for the budget check (age-check and probe-check). "
              f"(default: {config.ANYTIME_TOKEN_BUDGETS})",
+    )
+    parser.add_argument(
+        "--answer-budget",
+        type=int,
+        default=config.ANSWER_CHECK_TOKEN_BUDGET,
+        help=f"Only with --mode answer-check: the memory token budget the models read. "
+             f"(default: {config.ANSWER_CHECK_TOKEN_BUDGET})",
+    )
+    parser.add_argument(
+        "--answer-models",
+        nargs="+",
+        choices=["small", "main"],
+        default=config.ANSWER_CHECK_MODELS,
+        help=f"Only with --mode answer-check: which models answer (small = --small-model, "
+             f"main = {config.MAIN_MODEL_NAME}). (default: {config.ANSWER_CHECK_MODELS})",
+    )
+    parser.add_argument(
+        "--small-model",
+        default=config.ANSWER_CHECK_SMALL_MODEL_NAME,
+        help=f"Only with --mode answer-check: the Groq name of the small model "
+             f"(python -m harness.check_groq_models lists them). (default: {config.ANSWER_CHECK_SMALL_MODEL_NAME})",
+    )
+    parser.add_argument(
+        "--answer-search-kinds",
+        nargs="+",
+        choices=SEARCH_KIND_CHOICES,
+        default=config.ANSWER_CHECK_SEARCH_KINDS,
+        help=f"Only with --mode answer-check: which searches build the memory "
+             f"(notes and all need --use-notes). (default: {config.ANSWER_CHECK_SEARCH_KINDS})",
+    )
+    parser.add_argument(
+        "--answer-questions",
+        choices=["reworded", "original"],
+        default=config.ANSWER_CHECK_QUESTIONS,
+        help=f"Only with --mode answer-check: ask the reworded questions (made by probe-check) "
+             f"or LoCoMo's original ones. (default: {config.ANSWER_CHECK_QUESTIONS})",
+    )
+    parser.add_argument(
+        "--max-answer-questions",
+        type=int,
+        default=config.ANSWER_CHECK_MAX_QUESTIONS,
+        help=f"Only with --mode answer-check: 0 = every question; more than 0 = only N, "
+             f"spread evenly over the conversation (a quick try). (default: {config.ANSWER_CHECK_MAX_QUESTIONS})",
     )
     parser.add_argument(
         "--sweep-weights",
@@ -2191,6 +2376,159 @@ def format_age_gap(age_gap):
     return f"{age_gap:+.1f}"
 
 
+def pick_evenly(items, how_many):
+    """Pick how_many items spread evenly over a list (all of them when how_many is 0 or too big).
+
+    Args:
+        items (list): Any list, in order.
+        how_many (int): 0 = all; more than 0 = that many.
+
+    Returns:
+        list: The picked items, in order.
+
+    Example:
+        pick_evenly([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], 3)  # -> [0, 3, 6]
+    """
+    if how_many <= 0 or how_many >= len(items):
+        return items
+
+    step = len(items) / how_many
+    picked_items = []
+    for pick_number in range(how_many):
+        picked_items.append(items[int(pick_number * step)])
+    return picked_items
+
+
+def build_answer_questions(conversation, arguments):
+    """The questions for the answer check: reworded (from the saved probes) or original.
+
+    Every question gets: question (what the search and the models see),
+    judge_question (LoCoMo's original wording, for the judge), answer,
+    question_type, evidence_turn_numbers.
+
+    Args:
+        conversation (dict): The conversation.
+        arguments (argparse.Namespace): The terminal settings (answer_questions,
+            max_answer_questions).
+
+    Returns:
+        list of dict or None: The questions, or None if the reworded questions
+            are needed but probe-check was not run yet (a message is printed).
+
+    Example:
+        questions = build_answer_questions(conversation, arguments)
+    """
+    # The original questions with evidence, by id.
+    original_by_id = {}
+    original_questions = []
+    for question in conversation["questions"]:
+        if question["is_abstention"] or len(question["evidence_turn_numbers"]) == 0:
+            continue
+        original_by_id[question["question_id"]] = question
+        original_questions.append(question)
+
+    answer_questions = []
+    if arguments.answer_questions == "original":
+        for question in original_questions:
+            answer_question = dict(question)
+            answer_question["judge_question"] = question["question"]
+            answer_questions.append(answer_question)
+    else:
+        probes_path = config.ANYTIME_RESULTS_FOLDER / f"{conversation['conversation_id']}_reworded_probes.json"
+        if not probes_path.exists():
+            print(f"{config.show_path(probes_path)} does not exist yet. Run --mode probe-check first.")
+            return None
+
+        with open(probes_path, "r", encoding="utf-8") as probes_file:
+            probes = json.load(probes_file)
+
+        for probe in probes:
+            original_question = original_by_id[probe["question_id"]]
+            answer_question = {
+                "question_id": probe["question_id"],
+                "question": probe["reworded_question"],
+                "judge_question": original_question["question"],
+                "answer": original_question["answer"],
+                "question_type": original_question["question_type"],
+                "evidence_turn_numbers": original_question["evidence_turn_numbers"],
+            }
+            answer_questions.append(answer_question)
+
+    return pick_evenly(answer_questions, arguments.max_answer_questions)
+
+
+def run_answer_check_mode(anytime_search, conversation, arguments):
+    """Answer every question from a small searched memory with the chosen models, judge, print and save.
+
+    Args:
+        anytime_search (AnytimeSearch): The search (with notes added when notes or all are used).
+        conversation (dict): The conversation.
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None. Records and the summary are saved in config.ANYTIME_RESULTS_FOLDER.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (answers so far
+            are saved; run the same command tomorrow).
+
+    Example:
+        run_answer_check_mode(anytime_search, conversation, arguments)
+    """
+    # Step 1: the searches need the notes when "notes" or "all" is used.
+    for search_kind in arguments.answer_search_kinds:
+        if search_kind not in anytime_search.search_kinds:
+            print(f"Search kind {search_kind!r} needs the notes: add --use-notes.")
+            return
+
+    # Step 2: the questions.
+    questions = build_answer_questions(conversation, arguments)
+    if questions is None:
+        return
+
+    # Step 3: the answer models, by label.
+    model_names = {}
+    for model_label in arguments.answer_models:
+        if model_label == "small":
+            model_names["small"] = arguments.small_model
+        else:
+            model_names["main"] = config.MAIN_MODEL_NAME
+
+    # Step 4: answer and judge (saved after each answer).
+    safe_small_model_name = arguments.small_model.replace("/", "__")
+    safe_embedding_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
+    records_path = config.ANYTIME_RESULTS_FOLDER / (
+        f"{conversation['conversation_id']}_answer_check_{arguments.answer_questions}"
+        f"_budget{arguments.answer_budget}_kw{arguments.keyword_weight}{notes_file_marker(arguments)}"
+        f"_small-{safe_small_model_name}_{safe_embedding_name}.json"
+    )
+
+    groq_client = GroqClient()
+    judge_model = JudgeModel(groq_client)
+    answer_checker = AnswerChecker(
+        groq_client,
+        anytime_search,
+        judge_model,
+        model_names,
+        budget=arguments.answer_budget,
+        verbose=arguments.verbose,
+    )
+    records = answer_checker.check_all(questions, arguments.answer_search_kinds, records_path)
+
+    # Step 5: the table.
+    summary = answer_checker.summarize(records)
+    answer_checker.show_summary(summary)
+
+    summary_path = records_path.with_name(records_path.stem + "_summary.json")
+    with open(summary_path, "w", encoding="utf-8") as summary_file:
+        json.dump(summary, summary_file, indent=2, ensure_ascii=False)
+    print(f"Saved: {config.show_path(records_path)} (every answer)")
+    print(f"Saved: {config.show_path(summary_path)} (the table)")
+
+    if answer_checker.number_of_new_answers > 0:
+        groq_client.print_usage_summary()
+
+
 def run_probe_check_mode(anytime_search, conversation, arguments):
     """Reword the questions (helper model, saved), run the age check on them, print and save.
 
@@ -2305,6 +2643,8 @@ def main():
             run_age_check_mode(anytime_search, conversation, arguments)
         elif arguments.mode == "weight-sweep":
             run_weight_sweep_mode(anytime_search, conversation, arguments)
+        elif arguments.mode == "answer-check":
+            run_answer_check_mode(anytime_search, conversation, arguments)
         else:
             run_probe_check_mode(anytime_search, conversation, arguments)
     except AllKeysUsedUpError as error:
