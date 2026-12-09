@@ -468,7 +468,8 @@ EMBEDDING_CACHE_FOLDER = GRAPH_RESULTS_FOLDER / "embedding_cache"
 ANYTIME_EMBEDDING_MODEL_NAME = "BAAI/bge-base-en-v1.5"
 
 # Probe check: 0 = reword every usable question (about 199 helper calls for
-# conv-42, made once and saved); more than 0 = only the first N, for a quick try.
+# conv-42, made once and saved); more than 0 = only N questions spread evenly
+# over the conversation (so every age group gets some), for a quick try.
 ANYTIME_MAX_PROBES = 0
 
 # Which LoCoMo development conversation to load (0 = conv-48, 1 = conv-42, 2 = conv-41).

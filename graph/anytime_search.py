@@ -381,7 +381,8 @@ class AnytimeSearch:
                            "newest_days_ago": int or None,
                            "hits": {search kind: int}, "hit_rates": {search kind: float}}},
                 "overall": {"questions": int, "hits": {...}, "hit_rates": {...}},
-                "age_gaps": {search kind: newest-third hit rate minus oldest-third hit rate (points)},
+                "age_gaps": {search kind: newest-third hit rate minus oldest-third hit rate
+                             (points), or None when one of the two groups has no questions},
                 "per_question": list of dict (question_id, age_group, evidence turns, hit per kind)
             }
 
@@ -443,8 +444,14 @@ class AnytimeSearch:
             self._fill_hit_rates(groups[group_name])
         self._fill_hit_rates(overall)
 
+        # The gap needs questions in both the oldest and the newest group;
+        # otherwise it is None ("n/a"), not a misleading number.
         age_gaps = {}
+        both_groups_have_questions = groups["newest third"]["questions"] > 0 and groups["oldest third"]["questions"] > 0
         for search_kind in SEARCH_KIND_CHOICES:
+            if not both_groups_have_questions:
+                age_gaps[search_kind] = None
+                continue
             newest_rate = groups["newest third"]["hit_rates"][search_kind]
             oldest_rate = groups["oldest third"]["hit_rates"][search_kind]
             age_gaps[search_kind] = newest_rate - oldest_rate
@@ -501,9 +508,13 @@ class AnytimeSearch:
         # The age gaps: close to 0 means old memories are found as often as new ones.
         gap_parts = []
         for search_kind in SEARCH_KIND_CHOICES:
-            gap_parts.append(f"{search_kind} {age_check_summary['age_gaps'][search_kind]:+.1f}")
+            age_gap = age_check_summary["age_gaps"][search_kind]
+            if age_gap is None:
+                gap_parts.append(f"{search_kind} n/a")
+            else:
+                gap_parts.append(f"{search_kind} {age_gap:+.1f}")
         print("Age gap (newest third minus oldest third, in points): " + ", ".join(gap_parts))
-        print("Close to 0 = old memories are found as often as new ones.")
+        print("Close to 0 = old memories are found as often as new ones (n/a = a group has no questions).")
 
     # ==================================================================
     # PRIVATE FUNCTIONS (small steps used inside the class)
@@ -951,6 +962,11 @@ class AnytimeSearch:
         Example:
             self._print_table_line("all questions", overall)
         """
+        # A group with no questions shows "-" instead of a misleading 0.0%.
+        if counter["questions"] == 0:
+            print(f"{label:<34}{0:>10}{'-':>11}{'-':>11}{'-':>11}")
+            return
+
         rates = counter["hit_rates"]
         print(
             f"{label:<34}{counter['questions']:>10}"
@@ -1161,7 +1177,8 @@ def parse_arguments():
         type=int,
         default=config.ANYTIME_MAX_PROBES,
         help=f"Only with --mode probe-check: 0 = reword every question; more than 0 = "
-             f"only the first N (a quick, cheap try). (default: {config.ANYTIME_MAX_PROBES})",
+             f"only N questions spread evenly over the conversation (a quick, cheap try). "
+             f"(default: {config.ANYTIME_MAX_PROBES})",
     )
     parser.add_argument(
         "--fresh-probes",

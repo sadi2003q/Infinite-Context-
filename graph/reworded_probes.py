@@ -108,8 +108,9 @@ class RewordedProbeMaker:
                 made if needed.
             start_fresh (bool): If True, ignore the saved probes and reword every
                 question again. Default: False.
-            max_probes (int): 0 = every usable question; more than 0 = only the
-                first max_probes (for a quick, cheap try). Default: 0.
+            max_probes (int): 0 = every usable question; more than 0 = only
+                max_probes questions, spread evenly over the conversation (for a
+                quick, cheap try). Default: 0.
 
         Returns:
             list of dict: One probe per question, in question order:
@@ -180,13 +181,15 @@ class RewordedProbeMaker:
 
         Args:
             questions (list of dict): Questions in the common format.
-            max_probes (int): 0 = all; more than 0 = only the first max_probes.
+            max_probes (int): 0 = all; more than 0 = max_probes questions spread
+                evenly over the list (so every age group is covered).
 
         Returns:
-            list of dict: The usable questions, in order.
+            list of dict: The usable (or picked) questions, in order.
 
         Example:
-            self._find_usable_questions(conversation["questions"], 5)  # -> 5 questions
+            self._find_usable_questions(conversation["questions"], 5)
+            # -> 5 questions: the 1st, 41st, 81st, 120th and 160th of 199
         """
         usable_questions = []
         for question in questions:
@@ -195,9 +198,20 @@ class RewordedProbeMaker:
             if len(question["evidence_turn_numbers"]) == 0:
                 continue
             usable_questions.append(question)
-            if max_probes > 0 and len(usable_questions) >= max_probes:
-                break
-        return usable_questions
+
+        # All of them, or fewer questions than asked for: keep every one.
+        if max_probes <= 0 or max_probes >= len(usable_questions):
+            return usable_questions
+
+        # Otherwise pick max_probes questions spread EVENLY over the list. LoCoMo
+        # lists its questions roughly in conversation order, so the first N would
+        # all be about the oldest sessions; spreading them covers every age group.
+        step = len(usable_questions) / max_probes
+        picked_questions = []
+        for pick_number in range(max_probes):
+            picked_index = int(pick_number * step)
+            picked_questions.append(usable_questions[picked_index])
+        return picked_questions
 
     def _find_speaker_words(self, turns):
         """The cleaned words of every speaker name (allowed to be shared).
