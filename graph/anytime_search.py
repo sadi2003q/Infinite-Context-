@@ -137,6 +137,12 @@ from harness.judge_model import JudgeModel
 #   note-turn  - the note only FINDS the place; the memory gets the ORIGINAL turn there
 #                (with its date, and the turn before it when the turn is very short)
 MEMORY_STYLE_CHOICES = ["note", "note-turn"]
+
+# Image captions in turns ("[shares an image: a photo of a sunset over a lake]")
+# are shortened in the memory ("[photo: a sunset over a lake]"): the caption can
+# hold the answer, but its fixed words only use up the small token budget.
+IMAGE_CAPTION_PATTERN = re.compile(r"\[shares an image:\s*(?:a photo of\s+)?([^\]]*)\]")
+
 BASE_SEARCH_KINDS = ["meaning", "keyword", "both"]
 NOTE_SEARCH_KINDS = ["notes", "all"]
 SEARCH_KIND_CHOICES = BASE_SEARCH_KINDS + NOTE_SEARCH_KINDS
@@ -274,6 +280,13 @@ class AnytimeSearch:
         self.note_vectors = None
         self.note_turn_indexes = []
         self.best_note_by_turn = {}
+
+        # Focused memory (config.ANYTIME_FOCUS_SENTENCES): every turn's sentences and
+        # their meaning vectors, made the first time build_context needs them, and
+        # the question's vector while build_context packs a memory (else None).
+        self.turn_sentences = None
+        self.focus_vector = None
+        self.compact_piece = False
 
         # Step 1: read every turn's date and find "today" (the newest date).
         self.turn_dates = []
@@ -884,7 +897,15 @@ class AnytimeSearch:
             # On 9 November 2022: Nate got a third turtle.
         """
         results = self.search(message, search_kind=search_kind, top_k=search_top_k)
-        packed_pieces = self._collect_pieces_within_budget(results, search_kind, budget)
+
+        # Focused memory: long turns keep only the sentences closest to the message.
+        if config.ANYTIME_FOCUS_SENTENCES:
+            self._prepare_turn_sentences()
+            self.focus_vector = get_text_embedder().embed_text(message)
+        try:
+            packed_pieces = self._collect_pieces_within_budget(results, search_kind, budget)
+        finally:
+            self.focus_vector = None
 
         # Time order (oldest first) for reading.
         packed_pieces.sort(key=self._piece_time_key)
@@ -1062,8 +1083,9 @@ class AnytimeSearch:
         What one result adds (a "piece"):
             - "notes" and "all": the turn's best note when it has one (short), otherwise the moment;
             - other kinds: the moment (the turn and its merged neighbours), with its date.
-        Packing stops at the first piece that no longer fits, so the order of the
-        search is respected.
+        Pieces are taken in the order of the search. A piece that no longer fits is
+        skipped and smaller, lower-ranked pieces still fill the space left
+        (config.ANYTIME_PACK_FILL_GAPS; when False, packing stops at that piece).
 
         Args:
             results (list of dict): From search(), best first.
@@ -1081,12 +1103,32 @@ class AnytimeSearch:
         """
         used_tokens = 0
         packed_pieces = []
+        pieces_per_session = {}
+
+        # Focused memory: the best-ranked pieces stay whole; later ones are made
+        # short (their note, or their sentences closest to the question).
+        question_vector = self.focus_vector
         for result in results:
+            self.focus_vector = None
+            self.compact_piece = False
+            if question_vector is not None and len(packed_pieces) >= config.ANYTIME_FOCUS_WHOLE_PIECES:
+                self.focus_vector = question_vector
+                self.compact_piece = True
             piece_text, piece_turn_numbers = self._make_context_piece(result, search_kind)
             piece_tokens = self._count_tokens(piece_text)
 
             if used_tokens + piece_tokens > budget:
+                if config.ANYTIME_PACK_FILL_GAPS:
+                    continue
                 break
+
+            # Spread a focused memory over the history: a shortened piece is skipped
+            # when its chat session already has enough pieces.
+            session_number = self.turns[piece_turn_numbers[-1]]["session_number"]
+            session_cap = config.ANYTIME_MAX_PIECES_PER_SESSION
+            if self.compact_piece and session_cap > 0 and pieces_per_session.get(session_number, 0) >= session_cap:
+                continue
+            pieces_per_session[session_number] = pieces_per_session.get(session_number, 0) + 1
 
             used_tokens = used_tokens + piece_tokens
             packed_piece = {
@@ -1119,6 +1161,11 @@ class AnytimeSearch:
             # Style "note-turn": the original words of the turn the search found
             # (the note only pointed to it). Real words keep details notes drop.
             if self.memory_style == "note-turn":
+                # A lower-ranked piece of a focused memory: its short dated note,
+                # so many more facts from all over the history fit in the budget.
+                use_note = self.compact_piece and config.ANYTIME_LATER_PIECES_AS_NOTES
+                if use_note and result["note_text"] is not None:
+                    return result["note_text"], [result["turn_number"]]
                 return self._make_single_turn_piece(result["turn_number"])
 
             # Style "note": the short note (it carries its date).
@@ -1128,9 +1175,134 @@ class AnytimeSearch:
         # Otherwise the whole moment: its date, then the turn and its merged neighbours.
         lines = [f"[{result['date_text']}]"]
         for turn_number in result["covered_turn_numbers"]:
-            turn = self.turns[turn_number]
-            lines.append(f"{turn['speaker']}: {turn['text']}")
+            lines.append(self._make_turn_line(turn_number))
         return "\n".join(lines), result["covered_turn_numbers"]
+
+    def _make_turn_line(self, turn_index):
+        """One turn as a memory line ("Speaker: words"), focused on the question when one is set.
+
+        Image captions are shortened. While build_context packs a memory
+        (self.focus_vector is set), a long turn keeps only its sentences closest
+        in meaning to the question, in their original order; a cut is marked "...".
+
+        Args:
+            turn_index (int): The turn's position in self.turns.
+
+        Returns:
+            str: For example "Nate: ... Last Monday I taught vegan ice cream on my own cooking show!"
+
+        Example:
+            self._make_turn_line(401)
+        """
+        turn = self.turns[turn_index]
+        text = self._shorten_for_memory(turn["text"])
+        if self.focus_vector is None or self.turn_sentences is None:
+            return f"{turn['speaker']}: {text}"
+
+        sentences = self.turn_sentences[turn_index]
+        too_short = len(text.split()) < config.ANYTIME_FOCUS_MIN_WORDS
+        if too_short or len(sentences) <= config.ANYTIME_FOCUS_MAX_SENTENCES:
+            return f"{turn['speaker']}: {text}"
+
+        # Step 1: how close each sentence is to the question.
+        similarities = []
+        for sentence_text, sentence_vector in sentences:
+            similarities.append(float(numpy.dot(sentence_vector, self.focus_vector)))
+        best_similarity = max(similarities)
+
+        # Step 2: the best sentences (within the margin of the best one), at most the maximum.
+        ranked_positions = sorted(range(len(sentences)), key=lambda position: -similarities[position])
+        kept_positions = []
+        for position in ranked_positions:
+            if len(kept_positions) >= config.ANYTIME_FOCUS_MAX_SENTENCES:
+                break
+            if len(kept_positions) > 0 and similarities[position] < best_similarity - config.ANYTIME_FOCUS_MARGIN:
+                break
+            kept_positions.append(position)
+        kept_positions.sort()
+
+        # Step 3: the kept sentences in their original order, "..." where something was cut.
+        parts = []
+        previous_position = -1
+        for position in kept_positions:
+            if position > previous_position + 1:
+                parts.append("...")
+            parts.append(sentences[position][0])
+            previous_position = position
+        if previous_position < len(sentences) - 1:
+            parts.append("...")
+        return f"{turn['speaker']}: {' '.join(parts)}"
+
+    def _prepare_turn_sentences(self):
+        """Split every turn into sentences and make their meaning vectors (once; cached on disk after the first run).
+
+        Returns:
+            None. Fills self.turn_sentences: one list per turn of (sentence, vector).
+
+        Example:
+            self._prepare_turn_sentences()
+            self.turn_sentences[401][0]  # -> ("Hey Joanna, I'm no writer like you, ...", array([...]))
+        """
+        if self.turn_sentences is not None:
+            return
+
+        sentences_by_turn = []
+        all_sentences = []
+        for turn in self.turns:
+            text = self._shorten_for_memory(turn["text"])
+            sentences = self._split_sentences(text)
+            sentences_by_turn.append(sentences)
+            for sentence in sentences:
+                all_sentences.append(sentence)
+
+        tqdm.write(f"Turning {len(all_sentences)} turn sentences into meaning vectors (focused memory; cached after the first run)...")
+        vectors = get_text_embedder().embed_texts(all_sentences)
+
+        self.turn_sentences = []
+        vector_position = 0
+        for sentences in sentences_by_turn:
+            pairs = []
+            for sentence in sentences:
+                pairs.append((sentence, vectors[vector_position]))
+                vector_position = vector_position + 1
+            self.turn_sentences.append(pairs)
+
+    def _split_sentences(self, text):
+        """Split a turn's text into sentences; an image caption ("[photo: ...]") is a sentence of its own.
+
+        Args:
+            text (str): A turn's words (captions already shortened).
+
+        Returns:
+            list of str: At least one sentence.
+
+        Example:
+            self._split_sentences("I won! It was great. [photo: a trophy]")
+            # -> ["I won!", "It was great.", "[photo: a trophy]"]
+        """
+        pieces = re.split(r"(?<=[.!?])\s+|\s+(?=\[photo:)", text.strip())
+        sentences = []
+        for piece in pieces:
+            if piece.strip() != "":
+                sentences.append(piece.strip())
+        if len(sentences) == 0:
+            sentences.append(text)
+        return sentences
+
+    def _shorten_for_memory(self, text):
+        """Shorten the image captions of a turn's text, so more pieces fit in the memory budget.
+
+        Args:
+            text (str): A turn's original words.
+
+        Returns:
+            str: The same words with "[shares an image: a photo of X]" written as "[photo: X]".
+
+        Example:
+            self._shorten_for_memory("Look! [shares an image: a photo of a sunset]")
+            # -> "Look! [photo: a sunset]"
+        """
+        return IMAGE_CAPTION_PATTERN.sub(r"[photo: \1]", text)
 
     def _make_single_turn_piece(self, turn_index):
         """One turn's original words with its date, plus the turn before it when this turn is very short.
@@ -1157,10 +1329,10 @@ class AnytimeSearch:
         number_of_words = len(turn["text"].split())
         if number_of_words < config.ANYTIME_SHORT_TURN_WORDS and turn_index > 0:
             previous_turn = self.turns[turn_index - 1]
-            lines.append(f"{previous_turn['speaker']}: {previous_turn['text']}")
+            lines.append(self._make_turn_line(turn_index - 1))
             turn_numbers.append(previous_turn["turn_number"])
 
-        lines.append(f"{turn['speaker']}: {turn['text']}")
+        lines.append(self._make_turn_line(turn_index))
         turn_numbers.append(turn["turn_number"])
         return "\n".join(lines), turn_numbers
 

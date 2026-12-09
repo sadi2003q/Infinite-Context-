@@ -539,6 +539,42 @@ ANYTIME_TOKEN_BUDGETS = [150, 300, 600, 1200]
 # (enough to fill the biggest budget, even with short notes).
 ANYTIME_BUDGET_SEARCH_TOP_K = 60
 
+# Packing a budget: True = a piece that does not fit is skipped and smaller,
+# lower-ranked pieces still fill the space left; False = packing stops at the
+# first piece that does not fit.
+ANYTIME_PACK_FILL_GAPS = True
+
+# Focused memory: a long turn keeps only the sentences closest in meaning to the
+# question (the rest is cut and marked "..."), so many more turns fit in a small
+# budget. This is what lets 300 tokens reach facts from all over the history.
+#   ANYTIME_FOCUS_SENTENCES      - True = on, False = whole turns
+#   ANYTIME_FOCUS_MIN_WORDS      - turns with fewer words are always kept whole
+#   ANYTIME_FOCUS_MAX_SENTENCES  - at most this many sentences are kept per turn
+#   ANYTIME_FOCUS_MARGIN         - a sentence is kept if its similarity is within
+#                                  this much of the turn's best sentence
+#   ANYTIME_FOCUS_WHOLE_PIECES   - the best-ranked pieces stay whole (their full
+#                                  context); only pieces after them are focused
+# First tries on conv-42 (answer check, 300 tokens): focusing EVERY piece (2
+# sentences, 20 words) found more evidence (58.8% -> 66.8%) but the model answered
+# worse (cut context, e.g. the "last week" that dates an event).
+ANYTIME_FOCUS_SENTENCES = True
+ANYTIME_FOCUS_MIN_WORDS = 25
+ANYTIME_FOCUS_MAX_SENTENCES = 3
+ANYTIME_FOCUS_MARGIN = 0.05
+ANYTIME_FOCUS_WHOLE_PIECES = 3
+
+# With a focused memory and the "note-turn" style: pieces after the whole ones
+# use their short dated note when they have one ("On 10 July 2022: Nate won his
+# fourth tournament.", about 15 tokens) instead of the turn (40-60 tokens). On
+# conv-42 the search ranks 107 of 131 multi-hop evidence turns in its top 60
+# (median rank 6), but whole turns fit only 43 of them into 300 tokens.
+ANYTIME_LATER_PIECES_AS_NOTES = False
+
+# With a focused memory: at most this many pieces per chat session among the
+# shortened pieces (0 = no limit). Multi-hop answers are spread over many
+# sessions, while the best search results tend to cluster in one or two.
+ANYTIME_MAX_PIECES_PER_SESSION = 0
+
 # The keyword weights --mode weight-sweep compares.
 ANYTIME_SWEEP_KEYWORD_WEIGHTS = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1, 0.0]
 
@@ -564,7 +600,13 @@ ANSWER_CHECK_MAX_QUESTIONS = 0
 
 # Settings for answer models other than the main model (short, steady answers).
 ANSWER_CHECK_TEMPERATURE = 0.0
-ANSWER_CHECK_MAX_OUTPUT_TOKENS = 256
+ANSWER_CHECK_MAX_OUTPUT_TOKENS = 512
+
+# True = the answer model first lists the facts it uses from the memory, then
+# writes "FINAL ANSWER: ..." (only that part is judged). The main model on Groq
+# does no hidden thinking, so this is how it gets to count, list and match
+# reworded questions. False = it answers straight away.
+ANSWER_CHECK_THINK_FIRST = True
 
 # Where the age check saves its results.
 ANYTIME_RESULTS_FOLDER = GRAPH_RESULTS_FOLDER / "anytime_search"

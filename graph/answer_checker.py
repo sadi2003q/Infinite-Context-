@@ -50,13 +50,38 @@ You only get MEMORY: a few short pieces of the chat history, found by a search, 
 Each piece starts with its date.
 
 Rules:
-1. Answer using only the memory.
+1. Answer using only the memory. Read every piece: the answer is often spread
+   over several pieces, and a piece may answer the question in other words.
 2. Answer in a few words or one short sentence. No explanation.
-3. Dates in square brackets say when that part of the chat happened. For "when"
-   questions, give the date of the event itself: if a message says "last Friday",
-   "yesterday" or "last week", work it out from the date in brackets
-   (for example "[23 January 2022] ... last Friday" -> "the Friday before 23 January 2022").
-4. If the memory does not hold the answer, reply exactly: I don't know"""
+3. "Which", "what kinds", "what things" questions: list EVERY matching item you
+   find in any piece, not just the first one.
+4. "How many times" / "how many" questions: count the separate matching events
+   or items in the memory and answer with the number.
+5. "Might", "would", "likely" questions: give the most likely answer that
+   follows from the facts in the memory (a sensible guess is better than nothing).
+6. Dates in square brackets are the day that part of the chat happened.
+   For "when" questions, give the date of the event itself:
+   - if the message names no other time, answer with the date in brackets;
+   - if it says "last Friday", "last Monday" and so on, do NOT work out the calendar
+     date; answer in this exact form: "the Friday before 23 January 2022";
+   - "yesterday" -> "the day before 23 January 2022"; "last week" -> "the week
+     before 23 January 2022"; "last weekend" -> "the weekend before 23 January 2022";
+     "last month" -> "the month before January 2022";
+   - "X years ago" -> the year (for example "3 years ago" in 2022 -> 2019).
+7. Only if NO piece is about the question at all, reply exactly: I don't know"""
+
+# With config.ANSWER_CHECK_THINK_FIRST the model first writes down the facts it
+# uses (this model on Groq does no hidden thinking of its own), then the answer.
+# Only the text after "FINAL ANSWER:" is judged.
+THINK_FIRST_RULES = """
+
+How to reply:
+FACTS: every fact from the memory that helps answer the question, one short line
+each, with its date in brackets. The question may use other words than the chat
+("tresses" = hair, "shelled companions" = turtles, "the writer" = Joanna): match the meaning.
+FINAL ANSWER: the answer, following the rules above (a few words)."""
+
+FINAL_ANSWER_MARKER = "FINAL ANSWER:"
 
 # The three age groups, oldest first (the same names as in anytime_search.py).
 AGE_GROUP_NAMES = ["oldest third", "middle third", "newest third"]
@@ -250,6 +275,13 @@ class AnswerChecker:
         print("-" * 104)
         print("Evidence in memory = the search put an evidence turn (or its note) inside the budget.")
         print("Correct if in = accuracy on those questions only (how well the model uses good memory).")
+        for line_name in summary:
+            line = summary[line_name]
+            print(
+                f"{line_name}: ALL evidence turns in memory for {line['all_evidence_in_memory']:.1f}% of questions; "
+                f"correct on those: {line['accuracy_when_all_evidence_in_memory']:.1f}% "
+                f"(a multi-hop answer needs every evidence turn, not just one)"
+            )
         model_parts = []
         for model_label in self.model_names:
             model_parts.append(f"{model_label} = {self.model_names[model_label]}")
@@ -298,6 +330,7 @@ class AnswerChecker:
             "is_correct": verdict.is_correct,
             "judge_reply": verdict.judge_reply,
             "evidence_in_memory": self.anytime_search.evidence_is_inside(question["evidence_turn_numbers"], memory["turn_numbers"]),
+            "all_evidence_in_memory": set(question["evidence_turn_numbers"]).issubset(set(memory["turn_numbers"])),
             "memory_tokens": memory["used_tokens"],
             "age_group": self.anytime_search.find_memory_age_group(question["evidence_turn_numbers"]),
             "question_type": question["question_type"],
@@ -334,8 +367,12 @@ class AnswerChecker:
         if memory_text.strip() == "":
             memory_text = "(nothing found)"
 
+        system_prompt = ANSWER_SYSTEM_PROMPT
         user_text = f"MEMORY:\n{memory_text}\n\nQUESTION: {question_text}\nANSWER:"
-        messages = make_messages(ANSWER_SYSTEM_PROMPT, user_text)
+        if config.ANSWER_CHECK_THINK_FIRST:
+            system_prompt = ANSWER_SYSTEM_PROMPT + THINK_FIRST_RULES
+            user_text = f"MEMORY:\n{memory_text}\n\nQUESTION: {question_text}\nFACTS:"
+        messages = make_messages(system_prompt, user_text)
         model_name = self.model_names[model_label]
 
         # The main model keeps its usual settings; others use the short-answer settings.
@@ -350,7 +387,24 @@ class AnswerChecker:
                 max_output_tokens=config.ANSWER_CHECK_MAX_OUTPUT_TOKENS,
                 extra_settings={},
             )
-        return reply.text.strip()
+        return self._take_final_answer(reply.text.strip())
+
+    def _take_final_answer(self, reply_text):
+        """The part of a reply that is judged: the text after "FINAL ANSWER:" (the whole reply if it has none).
+
+        Args:
+            reply_text (str): The model's reply.
+
+        Returns:
+            str: The answer, stripped.
+
+        Example:
+            self._take_final_answer("- Nate won [10 July 2022]\\nFINAL ANSWER: four")  # -> "four"
+        """
+        marker_position = reply_text.upper().rfind(FINAL_ANSWER_MARKER)
+        if marker_position == -1:
+            return reply_text.strip()
+        return reply_text[marker_position + len(FINAL_ANSWER_MARKER):].strip()
 
     def _summarize_line(self, line_records):
         """Count one (search kind, model) line: accuracy overall, per age group, and with evidence in memory.
@@ -367,6 +421,9 @@ class AnswerChecker:
         correct_count = 0
         evidence_count = 0
         correct_with_evidence_count = 0
+        records_with_all_field = 0
+        all_evidence_count = 0
+        correct_with_all_evidence_count = 0
 
         group_questions = {}
         group_correct = {}
@@ -384,6 +441,14 @@ class AnswerChecker:
                 if record["is_correct"]:
                     correct_with_evidence_count = correct_with_evidence_count + 1
 
+            # Records saved before this field existed are not counted here.
+            if "all_evidence_in_memory" in record:
+                records_with_all_field = records_with_all_field + 1
+                if record["all_evidence_in_memory"]:
+                    all_evidence_count = all_evidence_count + 1
+                    if record["is_correct"]:
+                        correct_with_all_evidence_count = correct_with_all_evidence_count + 1
+
         age_groups = {}
         for group_name in AGE_GROUP_NAMES:
             age_groups[group_name] = {
@@ -400,6 +465,8 @@ class AnswerChecker:
             "accuracy": self._percent(correct_count, len(line_records)),
             "evidence_in_memory": self._percent(evidence_count, len(line_records)),
             "accuracy_when_evidence_in_memory": self._percent(correct_with_evidence_count, evidence_count),
+            "all_evidence_in_memory": self._percent(all_evidence_count, records_with_all_field),
+            "accuracy_when_all_evidence_in_memory": self._percent(correct_with_all_evidence_count, all_evidence_count),
             "age_groups": age_groups,
             "age_gap": age_gap,
         }
