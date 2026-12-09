@@ -131,6 +131,12 @@ from harness.judge_model import JudgeModel
 #   notes   - step 2: short notes closest in meaning, each pointing back to its turn
 #   all     - step 2: meaning + notes + keyword lists combined
 # "notes" and "all" are only available after add_notes() (terminal: --use-notes).
+
+# What "notes" and "all" put into the model's memory (see config.ANYTIME_MEMORY_STYLE):
+#   note       - the short note itself ("On 9 November 2022: Nate got a third turtle.")
+#   note-turn  - the note only FINDS the place; the memory gets the ORIGINAL turn there
+#                (with its date, and the turn before it when the turn is very short)
+MEMORY_STYLE_CHOICES = ["note", "note-turn"]
 BASE_SEARCH_KINDS = ["meaning", "keyword", "both"]
 NOTE_SEARCH_KINDS = ["notes", "all"]
 SEARCH_KIND_CHOICES = BASE_SEARCH_KINDS + NOTE_SEARCH_KINDS
@@ -166,6 +172,8 @@ class AnytimeSearch:
             Can be changed between searches (the weight sweep does this).
         note_weight (float): How much the notes list counts in "all" (see
             config.ANYTIME_NOTE_WEIGHT).
+        memory_style (str): What "notes" and "all" put into the memory: "note" or
+            "note-turn" (see config.ANYTIME_MEMORY_STYLE).
         search_kinds (list of str): The search kinds available now
             (BASE_SEARCH_KINDS, plus NOTE_SEARCH_KINDS after add_notes).
         notes (list of dict): The notes added with add_notes ([] before).
@@ -198,6 +206,7 @@ class AnytimeSearch:
         merge_distance=config.ANYTIME_MERGE_DISTANCE,
         keyword_weight=config.ANYTIME_KEYWORD_WEIGHT,
         note_weight=config.ANYTIME_NOTE_WEIGHT,
+        memory_style=config.ANYTIME_MEMORY_STYLE,
         verbose=False,
     ):
         """Get the search ready: read the dates, turn every turn into numbers, count word rarity.
@@ -217,6 +226,9 @@ class AnytimeSearch:
                 0 = meaning only. Default: config.ANYTIME_KEYWORD_WEIGHT.
             note_weight (float): 0 or more. How much the notes list counts in the
                 "all" search (only after add_notes). Default: config.ANYTIME_NOTE_WEIGHT.
+            memory_style (str): What "notes" and "all" put into the memory: "note"
+                (the short note) or "note-turn" (the original turn the note came
+                from). Default: config.ANYTIME_MEMORY_STYLE.
             verbose (bool): If True, every function prints what it received and
                 returned. Default: False.
 
@@ -242,6 +254,8 @@ class AnytimeSearch:
             raise ValueError(f"merge_distance must be 0 or more, not {merge_distance}")
         if keyword_weight < 0:
             raise ValueError(f"keyword_weight must be 0 or more, not {keyword_weight}")
+        if memory_style not in MEMORY_STYLE_CHOICES:
+            raise ValueError(f"memory_style must be one of {MEMORY_STYLE_CHOICES}, not {memory_style!r}")
 
         self.conversation_id = conversation["conversation_id"]
         self.turns = conversation["turns"]
@@ -250,6 +264,7 @@ class AnytimeSearch:
         self.merge_distance = merge_distance
         self.keyword_weight = keyword_weight
         self.note_weight = note_weight
+        self.memory_style = memory_style
         self.verbose = verbose
 
         # Notes are added later with add_notes() (step 2); until then only the base kinds exist.
@@ -326,6 +341,7 @@ class AnytimeSearch:
         print(f"Context turns:   each turn is read with {self.context_turns_before} turn(s) before it")
         print(f"Merging:         turns within {self.merge_distance} of a better result count as the same moment")
         print(f"Keyword weight:  {self.keyword_weight} (meaning list = 1; used when both are combined)")
+        print(f"Memory style:    {self.memory_style} (what notes/all put into the model's memory)")
 
     def add_notes(self, notes):
         """Add the notes as a second way in (step 2): each note is searched by meaning and points back to its turn.
@@ -1099,9 +1115,15 @@ class AnytimeSearch:
             self._make_context_piece(result, "meaning")
             # -> ("[9 November 2022]\nJoanna: Wow, a third?\nNate: Yes! ...", [604, 605, 606])
         """
-        # Short note instead of the turn, for the note-based kinds (the note carries its date).
-        if search_kind in NOTE_SEARCH_KINDS and result["note_text"] is not None:
-            return result["note_text"], [result["turn_number"]]
+        if search_kind in NOTE_SEARCH_KINDS:
+            # Style "note-turn": the original words of the turn the search found
+            # (the note only pointed to it). Real words keep details notes drop.
+            if self.memory_style == "note-turn":
+                return self._make_single_turn_piece(result["turn_number"])
+
+            # Style "note": the short note (it carries its date).
+            if result["note_text"] is not None:
+                return result["note_text"], [result["turn_number"]]
 
         # Otherwise the whole moment: its date, then the turn and its merged neighbours.
         lines = [f"[{result['date_text']}]"]
@@ -1109,6 +1131,38 @@ class AnytimeSearch:
             turn = self.turns[turn_number]
             lines.append(f"{turn['speaker']}: {turn['text']}")
         return "\n".join(lines), result["covered_turn_numbers"]
+
+    def _make_single_turn_piece(self, turn_index):
+        """One turn's original words with its date, plus the turn before it when this turn is very short.
+
+        A very short turn ("Yes, I won it!") means little without the turn before
+        it ("Did you win the tournament?"), so that turn is added in front. A
+        "very short" turn has fewer than config.ANYTIME_SHORT_TURN_WORDS words.
+
+        Args:
+            turn_index (int): The turn's position in self.turns.
+
+        Returns:
+            tuple: (text, list of turn numbers).
+
+        Example:
+            self._make_single_turn_piece(605)
+            # -> ("[9 November 2022]\nNate: Turtles really bring me joy ... I just had to get him.", [605])
+        """
+        turn = self.turns[turn_index]
+        lines = [f"[{self._format_date(self.turn_dates[turn_index])}]"]
+        turn_numbers = []
+
+        # The turn before, only when this turn is very short.
+        number_of_words = len(turn["text"].split())
+        if number_of_words < config.ANYTIME_SHORT_TURN_WORDS and turn_index > 0:
+            previous_turn = self.turns[turn_index - 1]
+            lines.append(f"{previous_turn['speaker']}: {previous_turn['text']}")
+            turn_numbers.append(previous_turn["turn_number"])
+
+        lines.append(f"{turn['speaker']}: {turn['text']}")
+        turn_numbers.append(turn["turn_number"])
+        return "\n".join(lines), turn_numbers
 
     def _piece_time_key(self, packed_piece):
         """Sorting key that puts context pieces in time order (oldest first).
@@ -1894,7 +1948,7 @@ def parse_arguments():
     Returns:
         argparse.Namespace: mode, question, conversation_index, search_kind,
             top_k, context_turns_before, merge_distance, show_window,
-            embedding_model, keyword_weight, use_notes, note_weight, budgets,
+            embedding_model, keyword_weight, use_notes, memory_style, note_weight, budgets,
             answer_budget, answer_models, small_model, answer_search_kinds,
             answer_questions, max_answer_questions, sweep_weights, max_probes,
             fresh_probes, verbose.
@@ -1981,6 +2035,13 @@ def parse_arguments():
         action="store_true",
         help="Step 2: add the notes as a second way in (search kinds 'notes' and 'all'). "
              "Notes are made once by the helper model (1 call per turn, saved, resumable).",
+    )
+    parser.add_argument(
+        "--memory-style",
+        choices=MEMORY_STYLE_CHOICES,
+        default=config.ANYTIME_MEMORY_STYLE,
+        help=f"What the notes and all searches put into the model's memory: note = the short "
+             f"note; note-turn = the original turn the note came from. (default: {config.ANYTIME_MEMORY_STYLE})",
     )
     parser.add_argument(
         "--note-weight",
@@ -2175,17 +2236,24 @@ def notes_file_marker(arguments):
 
     Returns:
         str: "" without notes; "_notes<weight>" with notes, for example "_notes1.0",
-            or "_notesdated1.0" when the notes carry their date.
+            "_notesdated1.0" when the notes carry their date, and
+            "_notesdated1.0_note-turn" with the note-turn memory style.
 
     Example:
-        notes_file_marker(arguments)  # -> "_notesdated1.0"
+        notes_file_marker(arguments)  # -> "_notesdated1.0_note-turn"
     """
     if not arguments.use_notes:
         return ""
     date_marker = ""
     if config.ANYTIME_NOTE_DATE_IN_TEXT:
         date_marker = "dated"
-    return f"_notes{date_marker}{arguments.note_weight}"
+
+    # The memory style changes what the model reads, so it is part of the name
+    # (the first style, "note", keeps the old names so saved results are reused).
+    style_marker = ""
+    if arguments.memory_style != "note":
+        style_marker = f"_{arguments.memory_style}"
+    return f"_notes{date_marker}{arguments.note_weight}{style_marker}"
 
 
 def load_or_make_notes(conversation, arguments):
@@ -2210,8 +2278,10 @@ def load_or_make_notes(conversation, arguments):
         notes = load_or_make_notes(conversation, arguments)
     """
     notes_path = config.GRAPH_RESULTS_FOLDER / f"notes_locomo_conversation{arguments.conversation_index}.json"
-    groq_client = GroqClient()
-    note_extractor = NoteExtractor(groq_client, verbose=arguments.verbose)
+
+    # The Groq client is only made when notes are missing, so a run with every
+    # note saved needs no keys at all.
+    note_extractor = NoteExtractor(None, verbose=arguments.verbose)
 
     # Count the turns still to do, so the cost is clear before any call.
     saved_notes, finished_turn_numbers = note_extractor.load_notes(notes_path)
@@ -2222,9 +2292,14 @@ def load_or_make_notes(conversation, arguments):
         f"{turns_to_do} of {len(conversation['turns'])} turns still to read (1 helper call each)"
     )
 
+    # Every note saved: nothing to make.
+    if turns_to_do == 0:
+        return saved_notes
+
+    groq_client = GroqClient()
+    note_extractor.groq_client = groq_client
     notes = note_extractor.extract_notes_from_conversation(conversation["turns"], save_path=notes_path)
-    if turns_to_do > 0:
-        groq_client.print_usage_summary()
+    groq_client.print_usage_summary()
     return notes
 
 
@@ -2625,6 +2700,7 @@ def main():
         merge_distance=arguments.merge_distance,
         keyword_weight=arguments.keyword_weight,
         note_weight=arguments.note_weight,
+        memory_style=arguments.memory_style,
         verbose=arguments.verbose,
     )
     anytime_search.show_summary()

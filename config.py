@@ -520,6 +520,17 @@ ANYTIME_NOTE_WEIGHT = 1.0
 # 12.5 points on time questions ("When did ...?") in the probe check.
 ANYTIME_NOTE_DATE_IN_TEXT = True
 
+# What the "notes" and "all" searches put into the model's memory:
+#   "note"      - the short note (first answer check: 27.1% correct at 300 tokens;
+#                 100 of 199 answers were "I don't know", 61 of them although the
+#                 note came from the right turn: notes drop details)
+#   "note-turn" - the note only FINDS the place; the model gets the ORIGINAL turn
+ANYTIME_MEMORY_STYLE = "note-turn"
+
+# With "note-turn": a turn with fewer words than this ("Yes, I won it!") also
+# gets the turn before it, so its meaning is clear.
+ANYTIME_SHORT_TURN_WORDS = 12
+
 # Budget check: a small model can only read a few hundred tokens of memory.
 # The checks also report how often the evidence fits inside these budgets.
 ANYTIME_TOKEN_BUDGETS = [150, 300, 600, 1200]

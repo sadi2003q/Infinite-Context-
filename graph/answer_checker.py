@@ -52,7 +52,10 @@ Each piece starts with its date.
 Rules:
 1. Answer using only the memory.
 2. Answer in a few words or one short sentence. No explanation.
-3. For "when" questions, give the date, worked out from the memory's dates when needed.
+3. Dates in square brackets say when that part of the chat happened. For "when"
+   questions, give the date of the event itself: if a message says "last Friday",
+   "yesterday" or "last week", work it out from the date in brackets
+   (for example "[23 January 2022] ... last Friday" -> "the Friday before 23 January 2022").
 4. If the memory does not hold the answer, reply exactly: I don't know"""
 
 # The three age groups, oldest first (the same names as in anytime_search.py).
