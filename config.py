@@ -515,6 +515,19 @@ ANYTIME_KEYWORD_WEIGHT = 0.2
 # the "all" search (meaning + notes + keyword). Notes are added with --use-notes.
 ANYTIME_NOTE_WEIGHT = 1.0
 
+# Step 2: put each note's date in front of its text before it is searched
+# ("On 9 November 2022: Nate got a third turtle."). Without it, notes lost
+# 12.5 points on time questions ("When did ...?") in the probe check.
+ANYTIME_NOTE_DATE_IN_TEXT = True
+
+# Budget check: a small model can only read a few hundred tokens of memory.
+# The checks also report how often the evidence fits inside these budgets.
+ANYTIME_TOKEN_BUDGETS = [150, 300, 600, 1200]
+
+# How many results each search returns before packing them into a budget
+# (enough to fill the biggest budget, even with short notes).
+ANYTIME_BUDGET_SEARCH_TOP_K = 60
+
 # The keyword weights --mode weight-sweep compares.
 ANYTIME_SWEEP_KEYWORD_WEIGHTS = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1, 0.0]
 

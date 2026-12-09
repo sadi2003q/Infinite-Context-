@@ -69,6 +69,13 @@ shared with the rest of the graph pipeline). Then two extra search kinds appear:
         --mode probe-check \
         --use-notes
 
+Both checks also print a "budget check": the same questions, but now a hit means
+the evidence fits inside a SMALL context (for example 300 tokens), as a small
+model would need. Turn-based searches put whole moments (a turn and its
+neighbours) in the context; "notes" and "all" put the short note instead of the
+turn when the turn has one. This shows whether short notes bring the right
+information into far fewer tokens.
+
 Both checks also print a "miss report": hit rates by LoCoMo question type, by
 number of evidence turns, and (probe check) by whether the reworded question
 still shares words with its answer. It shows WHY questions are missed, so the
@@ -149,6 +156,8 @@ class AnytimeSearch:
         search_kinds (list of str): The search kinds available now
             (BASE_SEARCH_KINDS, plus NOTE_SEARCH_KINDS after add_notes).
         notes (list of dict): The notes added with add_notes ([] before).
+        note_texts (list of str): The text of every note as searched and shown,
+            with its date in front when config.ANYTIME_NOTE_DATE_IN_TEXT is True.
         note_vectors (numpy.ndarray or None): One meaning vector per note.
         best_note_by_turn (dict): Filled per search: {turn index: (note similarity, note text)}.
         verbose (bool): If True, every function prints what it received and returned.
@@ -233,6 +242,7 @@ class AnytimeSearch:
         # Notes are added later with add_notes() (step 2); until then only the base kinds exist.
         self.search_kinds = list(BASE_SEARCH_KINDS)
         self.notes = []
+        self.note_texts = []
         self.note_vectors = None
         self.note_turn_indexes = []
         self.best_note_by_turn = {}
@@ -338,7 +348,7 @@ class AnytimeSearch:
             turn_index = note["turn_number"]
             if turn_index < 0 or turn_index >= len(self.turns):
                 raise ValueError(f"Note {note.get('note_id')} points to turn {turn_index}, which does not exist.")
-            note_texts.append(note["text"])
+            note_texts.append(self._build_note_text(note))
             note_turn_indexes.append(turn_index)
 
         # Step 2: turn every note into a meaning vector (cached like the turns).
@@ -347,6 +357,7 @@ class AnytimeSearch:
         vectors = text_embedder.embed_texts(note_texts)
 
         self.notes = notes
+        self.note_texts = note_texts
         self.note_vectors = numpy.vstack(vectors)
         self.note_turn_indexes = note_turn_indexes
         self.search_kinds = list(SEARCH_KIND_CHOICES)
@@ -538,13 +549,7 @@ class AnytimeSearch:
         self._print("run_age_check", f"received {len(questions)} questions, top_k={top_k}")
 
         # Step 1: keep only questions with evidence turns (abstention questions have none).
-        usable_questions = []
-        for question in questions:
-            if question["is_abstention"]:
-                continue
-            if len(question["evidence_turn_numbers"]) == 0:
-                continue
-            usable_questions.append(question)
+        usable_questions = self._find_usable_questions(questions)
 
         # Step 2: empty counters for every group and the overall total.
         groups = {}
@@ -681,6 +686,146 @@ class AnytimeSearch:
         print("Age gap (newest third minus oldest third, in points): " + ", ".join(gap_parts))
         print("Close to 0 = old memories are found as often as new ones (n/a = a group has no questions).")
 
+    def run_budget_check(
+        self,
+        questions,
+        budgets=config.ANYTIME_TOKEN_BUDGETS,
+        search_top_k=config.ANYTIME_BUDGET_SEARCH_TOP_K,
+        show_progress=True,
+    ):
+        """Check how often the evidence fits inside a small context, for several token budgets.
+
+        A small model can only read a few hundred tokens of memory. For every
+        question and every search kind, the results are put into the context in
+        rank order until the budget is full (see _pack_within_budget). The question
+        is a hit when an evidence turn's text (or its note) is inside.
+
+        Tokens are counted roughly: about 4 characters per token, a common rule
+        of thumb for English text.
+
+        Args:
+            questions (list of dict): Questions in the common format.
+            budgets (list of int): Token budgets to check, each more than 0.
+                Default: config.ANYTIME_TOKEN_BUDGETS.
+            search_top_k (int): How many results each search returns before packing
+                (enough to fill the biggest budget). Default: config.ANYTIME_BUDGET_SEARCH_TOP_K.
+            show_progress (bool): Show the progress bar. Default: True.
+
+        Returns:
+            dict: {
+                "budgets": list of int, "number_of_questions": int,
+                "hit_rates": {search kind: {budget: percent}},
+                "age_gaps": {search kind: {budget: newest-third minus oldest-third points, or None}},
+            }
+
+        Example:
+            budget_summary = anytime_search.run_budget_check(reworded_questions, [150, 300, 600])
+            anytime_search.show_budget_check(budget_summary)
+        """
+        self._print("run_budget_check", f"received {len(questions)} questions, budgets={budgets}")
+        usable_questions = self._find_usable_questions(questions)
+
+        # Step 1: empty hit counts: overall, and for the oldest and newest third.
+        overall_hits = self._make_budget_counts(budgets)
+        oldest_hits = self._make_budget_counts(budgets)
+        newest_hits = self._make_budget_counts(budgets)
+        oldest_questions = 0
+        newest_questions = 0
+
+        # Step 2: search every question once per kind, then pack it for every budget.
+        for question in tqdm(usable_questions, desc="Budget check", unit="question", disable=not show_progress):
+            group_name = self._find_age_group(min(question["evidence_turn_numbers"]))
+            if group_name == "oldest third":
+                oldest_questions = oldest_questions + 1
+            if group_name == "newest third":
+                newest_questions = newest_questions + 1
+
+            for search_kind in self.search_kinds:
+                results = self.search(question["question"], search_kind=search_kind, top_k=search_top_k)
+
+                for budget in budgets:
+                    packed_turn_numbers = self._pack_within_budget(results, search_kind, budget)
+                    if not self._any_evidence_found(question["evidence_turn_numbers"], packed_turn_numbers):
+                        continue
+
+                    overall_hits[search_kind][budget] = overall_hits[search_kind][budget] + 1
+                    if group_name == "oldest third":
+                        oldest_hits[search_kind][budget] = oldest_hits[search_kind][budget] + 1
+                    if group_name == "newest third":
+                        newest_hits[search_kind][budget] = newest_hits[search_kind][budget] + 1
+
+        # Step 3: hit rates in percent, and the age gap for every kind and budget.
+        hit_rates = {}
+        age_gaps = {}
+        for search_kind in self.search_kinds:
+            hit_rates[search_kind] = {}
+            age_gaps[search_kind] = {}
+            for budget in budgets:
+                hit_rates[search_kind][budget] = self._percent(overall_hits[search_kind][budget], len(usable_questions))
+
+                if oldest_questions == 0 or newest_questions == 0:
+                    age_gaps[search_kind][budget] = None
+                    continue
+                oldest_rate = self._percent(oldest_hits[search_kind][budget], oldest_questions)
+                newest_rate = self._percent(newest_hits[search_kind][budget], newest_questions)
+                age_gaps[search_kind][budget] = newest_rate - oldest_rate
+
+        budget_summary = {
+            "budgets": budgets,
+            "search_top_k": search_top_k,
+            "number_of_questions": len(usable_questions),
+            "hit_rates": hit_rates,
+            "age_gaps": age_gaps,
+        }
+        self._print("run_budget_check", f"returned hit rates {hit_rates}")
+        return budget_summary
+
+    def show_budget_check(self, budget_summary):
+        """Print the budget check: hit rate per search kind and token budget, then the age gaps.
+
+        Args:
+            budget_summary (dict): From run_budget_check().
+
+        Returns:
+            None. The tables are printed.
+
+        Example:
+            anytime_search.show_budget_check(budget_summary)
+        """
+        budgets = budget_summary["budgets"]
+        table_width = 16 + 12 * len(budgets)
+
+        # Table 1: hit rates.
+        print()
+        print(
+            f"Budget check: {budget_summary['number_of_questions']} questions, "
+            f"hit = an evidence turn (or its note) inside the first N tokens of memory"
+        )
+        print("-" * table_width)
+        header_text = f"{'Search kind':<16}"
+        for budget in budgets:
+            header_text = header_text + f"{str(budget) + ' tokens':>12}"
+        print(header_text)
+        for search_kind in self.search_kinds:
+            line_text = f"{search_kind:<16}"
+            for budget in budgets:
+                line_text = line_text + f"{budget_summary['hit_rates'][search_kind][budget]:>11.1f}%"
+            print(line_text)
+        print("-" * table_width)
+
+        # Table 2: age gaps (newest third minus oldest third), close to 0 is good.
+        print("Age gap at each budget (newest third minus oldest third, in points):")
+        for search_kind in self.search_kinds:
+            line_text = f"{search_kind:<16}"
+            for budget in budgets:
+                age_gap = budget_summary["age_gaps"][search_kind][budget]
+                if age_gap is None:
+                    line_text = line_text + f"{'n/a':>12}"
+                else:
+                    line_text = line_text + f"{age_gap:>+12.1f}"
+            print(line_text)
+        print("-" * table_width)
+
     def show_miss_report(self, age_check_summary):
         """Print the miss report: hit rates split by question type, evidence turns and wording.
 
@@ -713,6 +858,163 @@ class AnytimeSearch:
     # ==================================================================
     # PRIVATE FUNCTIONS (small steps used inside the class)
     # ==================================================================
+    def _find_usable_questions(self, questions):
+        """Keep only questions with evidence turns (abstention questions have none).
+
+        Args:
+            questions (list of dict): Questions in the common format.
+
+        Returns:
+            list of dict: The usable questions, in order.
+
+        Example:
+            self._find_usable_questions(conversation["questions"])  # -> 199 questions for conv-42
+        """
+        usable_questions = []
+        for question in questions:
+            if question["is_abstention"]:
+                continue
+            if len(question["evidence_turn_numbers"]) == 0:
+                continue
+            usable_questions.append(question)
+        return usable_questions
+
+    def _build_note_text(self, note):
+        """The text a note is searched and shown with: its date in front, then the note.
+
+        Without the date, a question such as "When did Nate get his third turtle?"
+        matches the note less well (notes lost 12.5 points on time questions).
+
+        Args:
+            note (dict): A note with "text" and "date" (the session date).
+
+        Returns:
+            str: For example "On 9 November 2022: Nate got a third turtle." Just the
+                note text when config.ANYTIME_NOTE_DATE_IN_TEXT is False or the date
+                cannot be read.
+
+        Example:
+            self._build_note_text({"text": "Nate got a third turtle.", "date": "1:14 pm on 9 November, 2022"})
+            # -> "On 9 November 2022: Nate got a third turtle."
+        """
+        if not config.ANYTIME_NOTE_DATE_IN_TEXT:
+            return note["text"]
+
+        note_date = self._read_date(note.get("date", ""))
+        if note_date is None:
+            return note["text"]
+        return f"On {self._format_date(note_date)}: {note['text']}"
+
+    def _make_budget_counts(self, budgets):
+        """Empty hit counts: {search kind: {budget: 0}}.
+
+        Args:
+            budgets (list of int): The token budgets.
+
+        Returns:
+            dict.
+
+        Example:
+            self._make_budget_counts([150, 300])  # -> {"meaning": {150: 0, 300: 0}, ...}
+        """
+        budget_counts = {}
+        for search_kind in self.search_kinds:
+            budget_counts[search_kind] = {}
+            for budget in budgets:
+                budget_counts[search_kind][budget] = 0
+        return budget_counts
+
+    def _pack_within_budget(self, results, search_kind, budget):
+        """Put results into the context in rank order until the token budget is full.
+
+        What one result adds:
+            - "notes" and "all": the turn's best note when it has one (short), otherwise the moment;
+            - other kinds: the moment (the turn and its merged neighbours).
+        Packing stops at the first result that no longer fits, so the order of the
+        search is respected.
+
+        Args:
+            results (list of dict): From search(), best first.
+            search_kind (str): The kind that made the results.
+            budget (int): The token budget, more than 0.
+
+        Returns:
+            list of int: The turn numbers whose text (or note) is inside the context.
+
+        Example:
+            self._pack_within_budget(results, "notes", 300)  # -> [605, 100, 35, ...]
+        """
+        used_tokens = 0
+        packed_turn_numbers = []
+        for result in results:
+            piece_text, piece_turn_numbers = self._make_context_piece(result, search_kind)
+            piece_tokens = self._count_tokens(piece_text)
+
+            if used_tokens + piece_tokens > budget:
+                break
+
+            used_tokens = used_tokens + piece_tokens
+            for turn_number in piece_turn_numbers:
+                packed_turn_numbers.append(turn_number)
+
+        return packed_turn_numbers
+
+    def _make_context_piece(self, result, search_kind):
+        """The text one result adds to the context, and which turns that text stands for.
+
+        Args:
+            result (dict): One result from search().
+            search_kind (str): The kind that made it.
+
+        Returns:
+            tuple: (text, list of turn numbers).
+
+        Example:
+            self._make_context_piece(result, "notes")
+            # -> ("On 9 November 2022: Nate got a third turtle.", [605])
+        """
+        # Short note instead of the turn, for the note-based kinds.
+        if search_kind in NOTE_SEARCH_KINDS and result["note_text"] is not None:
+            return result["note_text"], [result["turn_number"]]
+
+        # Otherwise the whole moment: the turn and its merged neighbours.
+        lines = []
+        for turn_number in result["covered_turn_numbers"]:
+            turn = self.turns[turn_number]
+            lines.append(f"{turn['speaker']}: {turn['text']}")
+        return "\n".join(lines), result["covered_turn_numbers"]
+
+    def _count_tokens(self, text):
+        """Rough token count: about 4 characters per token (a common rule of thumb for English).
+
+        Args:
+            text (str): Any text.
+
+        Returns:
+            int: At least 1.
+
+        Example:
+            self._count_tokens("Nate got a third turtle.")  # -> 6
+        """
+        return max(1, len(text) // 4)
+
+    def _percent(self, part, whole):
+        """part / whole in percent (0 when whole is 0).
+
+        Args:
+            part (int): For example hits.
+            whole (int): For example questions.
+
+        Returns:
+            float.
+
+        Example:
+            self._percent(8, 10)  # -> 80.0
+        """
+        if whole == 0:
+            return 0.0
+        return 100.0 * part / whole
+
     def _describe_evidence_count(self, evidence_turn_numbers):
         """Name the evidence group of a question: one evidence turn or several.
 
@@ -897,7 +1199,7 @@ class AnytimeSearch:
             # Keep only the best note of each turn.
             if turn_index in best_note_by_turn and best_note_by_turn[turn_index][0] >= note_similarity:
                 continue
-            best_note_by_turn[turn_index] = (note_similarity, self.notes[note_position]["text"])
+            best_note_by_turn[turn_index] = (note_similarity, self.note_texts[note_position])
 
         return best_note_by_turn
 
@@ -1452,8 +1754,8 @@ def parse_arguments():
     Returns:
         argparse.Namespace: mode, question, conversation_index, search_kind,
             top_k, context_turns_before, merge_distance, show_window,
-            embedding_model, keyword_weight, use_notes, note_weight, sweep_weights,
-            max_probes, fresh_probes, verbose.
+            embedding_model, keyword_weight, use_notes, note_weight, budgets,
+            sweep_weights, max_probes, fresh_probes, verbose.
 
     Example:
         arguments = parse_arguments()
@@ -1543,6 +1845,14 @@ def parse_arguments():
         type=float,
         default=config.ANYTIME_NOTE_WEIGHT,
         help=f"How much the notes list counts in the 'all' search. (default: {config.ANYTIME_NOTE_WEIGHT})",
+    )
+    parser.add_argument(
+        "--budgets",
+        type=int,
+        nargs="+",
+        default=config.ANYTIME_TOKEN_BUDGETS,
+        help=f"Token budgets for the budget check (age-check and probe-check). "
+             f"(default: {config.ANYTIME_TOKEN_BUDGETS})",
     )
     parser.add_argument(
         "--sweep-weights",
@@ -1652,6 +1962,11 @@ def run_age_check_mode(anytime_search, conversation, arguments):
     anytime_search.show_age_check(age_check_summary)
     anytime_search.show_miss_report(age_check_summary)
 
+    # How much of it fits in a small context (small models).
+    budget_summary = anytime_search.run_budget_check(conversation["questions"], arguments.budgets)
+    anytime_search.show_budget_check(budget_summary)
+    age_check_summary["budget_check"] = budget_summary
+
     # Save everything (including every question's result) for later comparison.
     safe_model_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
     file_name = (
@@ -1674,14 +1989,18 @@ def notes_file_marker(arguments):
         arguments (argparse.Namespace): The terminal settings.
 
     Returns:
-        str: "" without notes; "_notes<weight>" with notes, for example "_notes1.0".
+        str: "" without notes; "_notes<weight>" with notes, for example "_notes1.0",
+            or "_notesdated1.0" when the notes carry their date.
 
     Example:
-        notes_file_marker(arguments)  # -> "_notes1.0"
+        notes_file_marker(arguments)  # -> "_notesdated1.0"
     """
     if not arguments.use_notes:
         return ""
-    return f"_notes{arguments.note_weight}"
+    date_marker = ""
+    if config.ANYTIME_NOTE_DATE_IN_TEXT:
+        date_marker = "dated"
+    return f"_notes{date_marker}{arguments.note_weight}"
 
 
 def load_or_make_notes(conversation, arguments):
@@ -1917,6 +2236,11 @@ def run_probe_check_mode(anytime_search, conversation, arguments):
 
     anytime_search.show_age_check(probe_check_summary, title="Probe check (reworded questions)")
     anytime_search.show_miss_report(probe_check_summary)
+
+    # How much of it fits in a small context (small models).
+    budget_summary = anytime_search.run_budget_check(reworded_questions, arguments.budgets)
+    anytime_search.show_budget_check(budget_summary)
+    probe_check_summary["budget_check"] = budget_summary
     print()
     print(
         f"{fully_reworded_count} of {len(probes)} reworded questions share no words with their "
