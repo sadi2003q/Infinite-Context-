@@ -462,6 +462,15 @@ EMBEDDING_CACHE_FOLDER = GRAPH_RESULTS_FOLDER / "embedding_cache"
 # age anywhere in the score. This is the foundation: a turn from 9 months ago
 # and a turn from 9 days ago are found the same way.
 
+# The embedding model for this search. bge-base won the age check on conv-42
+# (both: 83.4% of evidence found, age gap +5.7 points; MiniLM 75.4%, mpnet 80.4%).
+# It is separate from EMBEDDING_MODEL_NAME, so earlier stages keep their model.
+ANYTIME_EMBEDDING_MODEL_NAME = "BAAI/bge-base-en-v1.5"
+
+# Probe check: 0 = reword every usable question (about 199 helper calls for
+# conv-42, made once and saved); more than 0 = only the first N, for a quick try.
+ANYTIME_MAX_PROBES = 0
+
 # Which LoCoMo development conversation to load (0 = conv-48, 1 = conv-42, 2 = conv-41).
 # conv-42 (629 turns) is the one used in the earlier Stage 4 and Stage 5 results.
 ANYTIME_CONVERSATION_INDEX = 1

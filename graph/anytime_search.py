@@ -22,6 +22,11 @@ Two modes:
 
     ask        Type messages and see which turns come back, with their date and
                how many days ago they were said. Try it with your own messages.
+    probe-check  The same table, but every question is first REWORDED by the helper
+               model so it shares (almost) no words with its answer turns
+               (graph/reworded_probes.py). This is the real "any corner" test:
+               can old memories be found when the new message uses different
+               words? One helper call per question, made once and saved.
     age-check  Uses LoCoMo's own questions (no Groq calls). For every question,
                checks whether one of its evidence turns is in the top results, then
                groups the questions by how old their evidence is (oldest third,
@@ -41,7 +46,11 @@ How to run (from the project folder, with the memory-harness environment on):
         --mode age-check \
         --top-k 10
 
-No Groq calls are made. The embedding model runs on this computer and every
+    python -m graph.anytime_search \
+        --mode probe-check \
+        --max-probes 10
+
+Only probe-check makes Groq calls (helper model, once per question). The embedding model runs on this computer and every
 turn's numbers are cached (config.EMBEDDING_CACHE_FOLDER), so the second run is fast.
 
 Public functions of AnytimeSearch (call these from other files):
@@ -64,14 +73,17 @@ from tqdm import tqdm
 import config
 from data.benchmark_format import load_split
 from graph.graph_search import clean_words
+from graph.reworded_probes import RewordedProbeMaker
 from graph.text_embedder import get_text_embedder
+from harness.groq_client import AllKeysUsedUpError
+from harness.groq_client import GroqClient
 
 
 # The three ways of searching (see config.ANYTIME_SEARCH_KIND).
 SEARCH_KIND_CHOICES = ["meaning", "keyword", "both"]
 
 # The two modes of this script.
-MODE_CHOICES = ["ask", "age-check"]
+MODE_CHOICES = ["ask", "age-check", "probe-check"]
 
 # The usual BM25 settings (the same values as graph/flat_search.py):
 #   BM25_WORD_REPEAT_LIMIT ("k1") - how fast extra repeats of a word stop adding
@@ -452,11 +464,13 @@ class AnytimeSearch:
         self._print("run_age_check", f"returned overall hit rates {overall['hit_rates']}")
         return age_check_summary
 
-    def show_age_check(self, age_check_summary):
+    def show_age_check(self, age_check_summary, title="Age check"):
         """Print the age check as a small table.
 
         Args:
             age_check_summary (dict): From run_age_check().
+            title (str): The first word(s) of the table's heading, for example
+                "Probe check". Default: "Age check".
 
         Returns:
             None. The table is printed.
@@ -466,7 +480,7 @@ class AnytimeSearch:
         """
         print()
         print(
-            f"Age check: {age_check_summary['conversation_id']}, "
+            f"{title}: {age_check_summary['conversation_id']}, "
             f"{age_check_summary['number_of_questions']} questions with evidence, "
             f"hit = an evidence turn in the top {age_check_summary['top_k']}"
         )
@@ -1072,7 +1086,7 @@ def parse_arguments():
     Returns:
         argparse.Namespace: mode, question, conversation_index, search_kind,
             top_k, context_turns_before, merge_distance, show_window,
-            embedding_model, verbose.
+            embedding_model, max_probes, fresh_probes, verbose.
 
     Example:
         arguments = parse_arguments()
@@ -1086,7 +1100,8 @@ def parse_arguments():
         choices=MODE_CHOICES,
         default="ask",
         help="ask = type messages and see the turns found; "
-             "age-check = are old memories found as often as new ones? (default: ask)",
+             "age-check = are old memories found as often as new ones? (LoCoMo questions, no Groq calls); "
+             "probe-check = the same with reworded questions (helper calls, made once). (default: ask)",
     )
     parser.add_argument(
         "--question",
@@ -1137,9 +1152,21 @@ def parse_arguments():
     )
     parser.add_argument(
         "--embedding-model",
-        default=config.EMBEDDING_MODEL_NAME,
+        default=config.ANYTIME_EMBEDDING_MODEL_NAME,
         help=f"A sentence-transformers model name, to compare models. "
-             f"(default: {config.EMBEDDING_MODEL_NAME})",
+             f"(default: {config.ANYTIME_EMBEDDING_MODEL_NAME})",
+    )
+    parser.add_argument(
+        "--max-probes",
+        type=int,
+        default=config.ANYTIME_MAX_PROBES,
+        help=f"Only with --mode probe-check: 0 = reword every question; more than 0 = "
+             f"only the first N (a quick, cheap try). (default: {config.ANYTIME_MAX_PROBES})",
+    )
+    parser.add_argument(
+        "--fresh-probes",
+        action="store_true",
+        help="Only with --mode probe-check: ignore the saved reworded questions and make them again.",
     )
     parser.add_argument(
         "--verbose",
@@ -1241,6 +1268,78 @@ def run_age_check_mode(anytime_search, conversation, arguments):
     print(f"Saved: {config.show_path(output_path)}")
 
 
+def run_probe_check_mode(anytime_search, conversation, arguments):
+    """Reword the questions (helper model, saved), run the age check on them, print and save.
+
+    Args:
+        anytime_search (AnytimeSearch): The search.
+        conversation (dict): The conversation (its questions are reworded).
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        None. The results are saved in config.ANYTIME_RESULTS_FOLDER.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (the reworded
+            questions made so far are saved; run the same command tomorrow).
+
+    Example:
+        run_probe_check_mode(anytime_search, conversation, arguments)
+    """
+    # Step 1: make (or load) the reworded questions. They do not depend on the
+    # embedding model, so one file per conversation is reused by every model.
+    probes_path = config.ANYTIME_RESULTS_FOLDER / f"{conversation['conversation_id']}_reworded_probes.json"
+    groq_client = GroqClient()
+    probe_maker = RewordedProbeMaker(groq_client, verbose=arguments.verbose)
+    probes = probe_maker.make_probes(
+        conversation,
+        probes_path,
+        start_fresh=arguments.fresh_probes,
+        max_probes=arguments.max_probes,
+    )
+
+    # Step 2: questions in the common format, with the reworded text.
+    reworded_questions = []
+    fully_reworded_count = 0
+    for probe in probes:
+        reworded_question = {
+            "question_id": probe["question_id"],
+            "question": probe["reworded_question"],
+            "evidence_turn_numbers": probe["evidence_turn_numbers"],
+            "is_abstention": False,
+        }
+        reworded_questions.append(reworded_question)
+        if len(probe["shared_words"]) == 0:
+            fully_reworded_count = fully_reworded_count + 1
+
+    # Step 3: the same age check, on the reworded questions.
+    probe_check_summary = anytime_search.run_age_check(reworded_questions, arguments.top_k)
+    probe_check_summary["probe_kind"] = "reworded"
+    probe_check_summary["fully_reworded_probes"] = fully_reworded_count
+    probe_check_summary["probes_file"] = config.show_path(probes_path)
+
+    anytime_search.show_age_check(probe_check_summary, title="Probe check (reworded questions)")
+    print(
+        f"{fully_reworded_count} of {len(probes)} reworded questions share no words with their "
+        f"answer turns (names not counted). See {config.show_path(probes_path)}"
+    )
+
+    # Step 4: save everything for later comparison.
+    safe_model_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
+    file_name = (
+        f"{conversation['conversation_id']}_probe_check_top{arguments.top_k}"
+        f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}_{safe_model_name}.json"
+    )
+    output_path = config.ANYTIME_RESULTS_FOLDER / file_name
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as output_file:
+        json.dump(probe_check_summary, output_file, indent=2, ensure_ascii=False)
+
+    print(f"Saved: {config.show_path(output_path)}")
+    if probe_maker.number_of_helper_calls > 0:
+        groq_client.print_usage_summary()
+
+
 def main():
     """Load the conversation, build the search, then run the chosen mode.
 
@@ -1268,8 +1367,15 @@ def main():
 
     if arguments.mode == "ask":
         run_ask_mode(anytime_search, arguments)
-    else:
+    elif arguments.mode == "age-check":
         run_age_check_mode(anytime_search, conversation, arguments)
+    else:
+        # The reworded questions are saved after each one, so a stop loses nothing.
+        try:
+            run_probe_check_mode(anytime_search, conversation, arguments)
+        except AllKeysUsedUpError as error:
+            print()
+            print(error)
 
 
 if __name__ == "__main__":
