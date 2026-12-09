@@ -507,7 +507,13 @@ ANYTIME_FUSION_CONSTANT = 60
 # both are combined. 0 = meaning only. Probe check on conv-42 (bge-base):
 # with weight 1, combining HURT reworded questions (64.3% vs 71.4% meaning only),
 # so run --mode weight-sweep and set the best weight here.
-ANYTIME_KEYWORD_WEIGHT = 1.0
+# Weight sweep result (conv-42, bge-base): 0.1-0.3 all about 76.8% on average
+# (original 82.9%, reworded 70.9%), 1.0 gave 73.9%. 0.2 is the middle of that range.
+ANYTIME_KEYWORD_WEIGHT = 0.2
+
+# Step 2: how much the notes list counts next to the meaning list (weight 1) in
+# the "all" search (meaning + notes + keyword). Notes are added with --use-notes.
+ANYTIME_NOTE_WEIGHT = 1.0
 
 # The keyword weights --mode weight-sweep compares.
 ANYTIME_SWEEP_KEYWORD_WEIGHTS = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1, 0.0]

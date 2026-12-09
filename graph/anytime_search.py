@@ -57,6 +57,18 @@ How to run (from the project folder, with the memory-harness environment on):
     python -m graph.anytime_search \
         --mode weight-sweep
 
+Step 2 (notes as a second way in): add --use-notes to any mode. The helper model
+first turns every turn into short, self-contained notes ("Nate adopted a third
+turtle."), one call per turn, saved after each turn and resumed if stopped
+(graph/note_extractor.py; file results/graph/notes_locomo_conversation<index>.json,
+shared with the rest of the graph pipeline). Then two extra search kinds appear:
+"notes" (meaning search over the notes, each pointing back to its turn) and "all"
+(meaning + notes + keyword combined).
+
+    python -m graph.anytime_search \
+        --mode probe-check \
+        --use-notes
+
 Both checks also print a "miss report": hit rates by LoCoMo question type, by
 number of evidence turns, and (probe check) by whether the reworded question
 still shares words with its answer. It shows WHY questions are missed, so the
@@ -85,14 +97,23 @@ from tqdm import tqdm
 import config
 from data.benchmark_format import load_split
 from graph.graph_search import clean_words
+from graph.note_extractor import NoteExtractor
 from graph.reworded_probes import RewordedProbeMaker
 from graph.text_embedder import get_text_embedder
 from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
 
 
-# The three ways of searching (see config.ANYTIME_SEARCH_KIND).
-SEARCH_KIND_CHOICES = ["meaning", "keyword", "both"]
+# The ways of searching (see config.ANYTIME_SEARCH_KIND):
+#   meaning - turns closest in meaning to the message
+#   keyword - turns sharing rare words with the message (BM25)
+#   both    - meaning + keyword lists combined
+#   notes   - step 2: short notes closest in meaning, each pointing back to its turn
+#   all     - step 2: meaning + notes + keyword lists combined
+# "notes" and "all" are only available after add_notes() (terminal: --use-notes).
+BASE_SEARCH_KINDS = ["meaning", "keyword", "both"]
+NOTE_SEARCH_KINDS = ["notes", "all"]
+SEARCH_KIND_CHOICES = BASE_SEARCH_KINDS + NOTE_SEARCH_KINDS
 
 # The two modes of this script.
 MODE_CHOICES = ["ask", "age-check", "probe-check", "weight-sweep"]
@@ -123,6 +144,13 @@ class AnytimeSearch:
         keyword_weight (float): How much the keyword list counts next to the
             meaning list when both are combined (see config.ANYTIME_KEYWORD_WEIGHT).
             Can be changed between searches (the weight sweep does this).
+        note_weight (float): How much the notes list counts in "all" (see
+            config.ANYTIME_NOTE_WEIGHT).
+        search_kinds (list of str): The search kinds available now
+            (BASE_SEARCH_KINDS, plus NOTE_SEARCH_KINDS after add_notes).
+        notes (list of dict): The notes added with add_notes ([] before).
+        note_vectors (numpy.ndarray or None): One meaning vector per note.
+        best_note_by_turn (dict): Filled per search: {turn index: (note similarity, note text)}.
         verbose (bool): If True, every function prints what it received and returned.
         turn_dates (list of datetime or None): The date of every turn (None if
             the date could not be read).
@@ -147,6 +175,7 @@ class AnytimeSearch:
         fusion_constant=config.ANYTIME_FUSION_CONSTANT,
         merge_distance=config.ANYTIME_MERGE_DISTANCE,
         keyword_weight=config.ANYTIME_KEYWORD_WEIGHT,
+        note_weight=config.ANYTIME_NOTE_WEIGHT,
         verbose=False,
     ):
         """Get the search ready: read the dates, turn every turn into numbers, count word rarity.
@@ -164,6 +193,8 @@ class AnytimeSearch:
             keyword_weight (float): 0 or more. How much the keyword list counts
                 next to the meaning list (weight 1) when both are combined.
                 0 = meaning only. Default: config.ANYTIME_KEYWORD_WEIGHT.
+            note_weight (float): 0 or more. How much the notes list counts in the
+                "all" search (only after add_notes). Default: config.ANYTIME_NOTE_WEIGHT.
             verbose (bool): If True, every function prints what it received and
                 returned. Default: False.
 
@@ -196,7 +227,15 @@ class AnytimeSearch:
         self.fusion_constant = fusion_constant
         self.merge_distance = merge_distance
         self.keyword_weight = keyword_weight
+        self.note_weight = note_weight
         self.verbose = verbose
+
+        # Notes are added later with add_notes() (step 2); until then only the base kinds exist.
+        self.search_kinds = list(BASE_SEARCH_KINDS)
+        self.notes = []
+        self.note_vectors = None
+        self.note_turn_indexes = []
+        self.best_note_by_turn = {}
 
         # Step 1: read every turn's date and find "today" (the newest date).
         self.turn_dates = []
@@ -265,6 +304,54 @@ class AnytimeSearch:
         print(f"Merging:         turns within {self.merge_distance} of a better result count as the same moment")
         print(f"Keyword weight:  {self.keyword_weight} (meaning list = 1; used when both are combined)")
 
+    def add_notes(self, notes):
+        """Add the notes as a second way in (step 2): each note is searched by meaning and points back to its turn.
+
+        A short note such as "Nate adopted a third turtle." has a cleaner meaning
+        than the long, chatty turn it came from, so a reworded question may match
+        the note when it does not match the turn. Notes marked OLD are kept too:
+        anything from any time must stay findable.
+
+        Args:
+            notes (list of dict): Notes from NoteExtractor, each with at least
+                "text" and "turn_number". Must not be empty.
+
+        Returns:
+            None. After this, the search kinds "notes" and "all" can be used.
+
+        Raises:
+            ValueError: If the list is empty or a note points to a turn that does not exist.
+
+        Example:
+            anytime_search.add_notes(notes)
+            results = anytime_search.search("How are your shelled pets?", "all", 10)
+        """
+        self._print("add_notes", f"received {len(notes)} notes")
+
+        if len(notes) == 0:
+            raise ValueError("add_notes received no notes.")
+
+        # Step 1: check every note points to a real turn, and remember that turn.
+        note_texts = []
+        note_turn_indexes = []
+        for note in notes:
+            turn_index = note["turn_number"]
+            if turn_index < 0 or turn_index >= len(self.turns):
+                raise ValueError(f"Note {note.get('note_id')} points to turn {turn_index}, which does not exist.")
+            note_texts.append(note["text"])
+            note_turn_indexes.append(turn_index)
+
+        # Step 2: turn every note into a meaning vector (cached like the turns).
+        tqdm.write(f"Turning {len(note_texts)} notes into meaning vectors (cached after the first run)...")
+        text_embedder = get_text_embedder()
+        vectors = text_embedder.embed_texts(note_texts)
+
+        self.notes = notes
+        self.note_vectors = numpy.vstack(vectors)
+        self.note_turn_indexes = note_turn_indexes
+        self.search_kinds = list(SEARCH_KIND_CHOICES)
+        self._print("add_notes", f"{len(notes)} notes ready; search kinds now {self.search_kinds}")
+
     def search(self, message, search_kind=config.ANYTIME_SEARCH_KIND, top_k=config.ANYTIME_TOP_K):
         """Find the turns most related to a message, from any time in the conversation.
 
@@ -281,7 +368,8 @@ class AnytimeSearch:
                 keyword_score (float, 0 or more), date_text (str), days_ago
                 (int or None), speaker (str), text (str), covered_turn_numbers
                 (list of int: the turn plus its neighbours within merge_distance,
-                which are the same moment).
+                which are the same moment), note_similarity (float or None) and
+                note_text (str or None): the turn's best-matching note, if notes are added.
 
         Raises:
             ValueError: If the message is empty, search_kind is unknown or top_k is below 1.
@@ -296,26 +384,42 @@ class AnytimeSearch:
         # Check the inputs.
         if message.strip() == "":
             raise ValueError("The message is empty.")
-        if search_kind not in SEARCH_KIND_CHOICES:
-            raise ValueError(f"search_kind must be one of {SEARCH_KIND_CHOICES}, not {search_kind!r}")
+        if search_kind not in self.search_kinds:
+            raise ValueError(
+                f"search_kind must be one of {self.search_kinds}, not {search_kind!r} "
+                f"(\"notes\" and \"all\" need the notes: add --use-notes)"
+            )
         if top_k < 1:
             raise ValueError(f"top_k must be 1 or more, not {top_k}")
 
-        # Step 1: score every turn both ways (both are always computed, so they can be shown).
+        # Step 1: score every turn every available way (all are computed, so they can be shown).
         meaning_similarities = self._score_by_meaning(message)
         keyword_scores = self._score_by_keywords(message)
+        self.best_note_by_turn = {}
+        if self.note_vectors is not None:
+            self.best_note_by_turn = self._score_turns_by_notes(message)
 
         # Step 2: rank the turns with the chosen way.
         if search_kind == "meaning":
             ranked_turns = self._rank_turns(meaning_similarities, keep_zero_scores=True)
         elif search_kind == "keyword":
             ranked_turns = self._rank_turns(keyword_scores, keep_zero_scores=False)
-        else:
+        elif search_kind == "both":
             meaning_ranking = self._rank_turns(meaning_similarities, keep_zero_scores=True)
             keyword_ranking = self._rank_turns(keyword_scores, keep_zero_scores=False)
             ranked_turns = self._combine_rankings(
                 [meaning_ranking, keyword_ranking],
                 [1.0, self.keyword_weight],
+            )
+        elif search_kind == "notes":
+            ranked_turns = self._rank_turns_by_notes()
+        else:
+            meaning_ranking = self._rank_turns(meaning_similarities, keep_zero_scores=True)
+            notes_ranking = self._rank_turns_by_notes()
+            keyword_ranking = self._rank_turns(keyword_scores, keep_zero_scores=False)
+            ranked_turns = self._combine_rankings(
+                [meaning_ranking, notes_ranking, keyword_ranking],
+                [1.0, self.note_weight, self.keyword_weight],
             )
 
         # Step 3: go down the ranked list and keep the best top_k MOMENTS.
@@ -375,6 +479,10 @@ class AnytimeSearch:
                 f"meaning {result['meaning_similarity']:.2f} | keyword {result['keyword_score']:.1f}"
             )
 
+            # The best-matching note of this turn, when notes are added.
+            if result["note_text"] is not None:
+                print(f"    note ({result['note_similarity']:.2f}): {self._shorten(result['note_text'], 140)}")
+
             # The turns before the result, the result itself, the turns after.
             # At least the merged neighbours are shown, since they are part of the moment.
             visible_window = max(show_window, self.merge_distance)
@@ -401,7 +509,8 @@ class AnytimeSearch:
             questions (list of dict): The conversation's questions in the common format.
             top_k (int): How many turns count as found, 1 or more. Default: config.ANYTIME_TOP_K.
             search_kinds (list of str or None): Which search kinds to run. None =
-                all three. Kinds not run get 0 hits. Default: None.
+                every available kind (self.search_kinds). Kinds not run get 0 hits.
+                Default: None.
             show_progress (bool): Show the progress bar. Default: True.
 
         Extra keys a question may carry (used only for the miss report):
@@ -445,7 +554,7 @@ class AnytimeSearch:
 
         # Step 3: search every question with every search kind.
         if search_kinds is None:
-            search_kinds = SEARCH_KIND_CHOICES
+            search_kinds = self.search_kinds
 
         per_question = []
         for question in tqdm(usable_questions, desc="Age check", unit="question", disable=not show_progress):
@@ -490,7 +599,7 @@ class AnytimeSearch:
         # otherwise it is None ("n/a"), not a misleading number.
         age_gaps = {}
         both_groups_have_questions = groups["newest third"]["questions"] > 0 and groups["oldest third"]["questions"] > 0
-        for search_kind in SEARCH_KIND_CHOICES:
+        for search_kind in self.search_kinds:
             if not both_groups_have_questions:
                 age_gaps[search_kind] = None
                 continue
@@ -513,6 +622,9 @@ class AnytimeSearch:
             "context_turns_before": self.context_turns_before,
             "merge_distance": self.merge_distance,
             "keyword_weight": self.keyword_weight,
+            "note_weight": self.note_weight,
+            "search_kinds": self.search_kinds,
+            "number_of_notes": len(self.notes),
             "embedding_model": config.EMBEDDING_MODEL_NAME,
             "number_of_questions": len(usable_questions),
             "groups": groups,
@@ -544,8 +656,8 @@ class AnytimeSearch:
             f"{age_check_summary['number_of_questions']} questions with evidence, "
             f"hit = an evidence turn in the top {age_check_summary['top_k']}"
         )
-        print("-" * 78)
-        print(f"{'Memory age group':<34}{'Questions':>10}{'Keyword':>11}{'Meaning':>11}{'Both':>11}")
+        print("-" * self._table_width())
+        self._print_table_header("Memory age group")
 
         # One line per age group, oldest first.
         for group_name in AGE_GROUP_NAMES:
@@ -554,13 +666,13 @@ class AnytimeSearch:
             self._print_table_line(group_label, group)
 
         # The overall line.
-        print("-" * 78)
+        print("-" * self._table_width())
         self._print_table_line("all questions", age_check_summary["overall"])
-        print("-" * 78)
+        print("-" * self._table_width())
 
         # The age gaps: close to 0 means old memories are found as often as new ones.
         gap_parts = []
-        for search_kind in SEARCH_KIND_CHOICES:
+        for search_kind in self.search_kinds:
             age_gap = age_check_summary["age_gaps"][search_kind]
             if age_gap is None:
                 gap_parts.append(f"{search_kind} n/a")
@@ -590,7 +702,7 @@ class AnytimeSearch:
 
             print()
             print(f"Miss report by {breakdown_name}:")
-            print(f"{'Group':<34}{'Questions':>10}{'Keyword':>11}{'Meaning':>11}{'Both':>11}")
+            self._print_table_header("Group")
 
             # Biggest groups first, so the important lines are on top.
             group_names = list(counters.keys())
@@ -758,6 +870,54 @@ class AnytimeSearch:
         # All vectors have length 1, so one matrix product gives every cosine similarity.
         meaning_similarities = self.turn_vectors @ message_vector
         return meaning_similarities
+
+    def _score_turns_by_notes(self, message):
+        """Find each turn's best-matching note for the message.
+
+        Args:
+            message (str): The message.
+
+        Returns:
+            dict: {turn index: (best note similarity, that note's text)}, only for
+                turns that have notes.
+
+        Example:
+            self._score_turns_by_notes("shelled pets")
+            # -> {605: (0.71, "Nate got a third turtle."), 100: (0.66, "Nate keeps turtles ..."), ...}
+        """
+        text_embedder = get_text_embedder()
+        message_vector = text_embedder.embed_text(message)
+        note_similarities = self.note_vectors @ message_vector
+
+        best_note_by_turn = {}
+        for note_position in range(len(self.notes)):
+            turn_index = self.note_turn_indexes[note_position]
+            note_similarity = float(note_similarities[note_position])
+
+            # Keep only the best note of each turn.
+            if turn_index in best_note_by_turn and best_note_by_turn[turn_index][0] >= note_similarity:
+                continue
+            best_note_by_turn[turn_index] = (note_similarity, self.notes[note_position]["text"])
+
+        return best_note_by_turn
+
+    def _rank_turns_by_notes(self):
+        """Rank the turns that have notes by their best note's similarity (from the current search).
+
+        Returns:
+            list of tuple: (turn index, best note similarity), best first. Turns
+                without notes are not in the list.
+
+        Example:
+            self._rank_turns_by_notes()  # -> [(605, 0.71), (100, 0.66), ...]
+        """
+        ranked_turns = []
+        for turn_index in self.best_note_by_turn:
+            note_similarity = self.best_note_by_turn[turn_index][0]
+            ranked_turns.append((turn_index, note_similarity))
+
+        ranked_turns.sort(key=self._sort_key_best_first)
+        return ranked_turns
 
     def _score_by_keywords(self, message):
         """Score every turn with BM25 (shared rare words count most).
@@ -939,7 +1099,15 @@ class AnytimeSearch:
             "speaker": turn["speaker"],
             "text": turn["text"],
             "covered_turn_numbers": self._covered_turn_numbers(turn_index),
+            "note_similarity": None,
+            "note_text": None,
         }
+
+        # The turn's best-matching note from this search, if notes are added.
+        if turn_index in self.best_note_by_turn:
+            note_similarity, note_text = self.best_note_by_turn[turn_index]
+            result["note_similarity"] = note_similarity
+            result["note_text"] = note_text
         return result
 
     def _is_same_moment(self, turn_index, kept_turn_indexes):
@@ -1052,7 +1220,7 @@ class AnytimeSearch:
             self._make_empty_counter()["hits"]  # -> {"meaning": 0, "keyword": 0, "both": 0}
         """
         hits = {}
-        for search_kind in SEARCH_KIND_CHOICES:
+        for search_kind in self.search_kinds:
             hits[search_kind] = 0
 
         counter = {
@@ -1096,7 +1264,7 @@ class AnytimeSearch:
         Example:
             8 hits of 10 questions -> 80.0
         """
-        for search_kind in SEARCH_KIND_CHOICES:
+        for search_kind in self.search_kinds:
             if counter["questions"] == 0:
                 counter["hit_rates"][search_kind] = 0.0
             else:
@@ -1115,16 +1283,45 @@ class AnytimeSearch:
         Example:
             self._print_table_line("all questions", overall)
         """
-        # A group with no questions shows "-" instead of a misleading 0.0%.
-        if counter["questions"] == 0:
-            print(f"{label:<34}{0:>10}{'-':>11}{'-':>11}{'-':>11}")
-            return
+        line_text = f"{label:<34}{counter['questions']:>10}"
 
-        rates = counter["hit_rates"]
-        print(
-            f"{label:<34}{counter['questions']:>10}"
-            f"{rates['keyword']:>10.1f}%{rates['meaning']:>10.1f}%{rates['both']:>10.1f}%"
-        )
+        # One column per available search kind, in the order of self.search_kinds.
+        for search_kind in self.search_kinds:
+            if counter["questions"] == 0:
+                # A group with no questions shows "-" instead of a misleading 0.0%.
+                line_text = line_text + f"{'-':>10}"
+            else:
+                line_text = line_text + f"{counter['hit_rates'][search_kind]:>9.1f}%"
+        print(line_text)
+
+    def _print_table_header(self, first_column_name):
+        """Print the header line of a table: first column, Questions, one column per search kind.
+
+        Args:
+            first_column_name (str): For example "Memory age group".
+
+        Returns:
+            None.
+
+        Example:
+            self._print_table_header("Group")
+            # Group                               Questions   meaning   keyword      both
+        """
+        header_text = f"{first_column_name:<34}{'Questions':>10}"
+        for search_kind in self.search_kinds:
+            header_text = header_text + f"{search_kind:>10}"
+        print(header_text)
+
+    def _table_width(self):
+        """How wide the tables are (for the dashed lines).
+
+        Returns:
+            int: 44 + 10 per search kind.
+
+        Example:
+            self._table_width()  # -> 74 with three search kinds
+        """
+        return 44 + 10 * len(self.search_kinds)
 
     def _format_age_range(self, counter):
         """Text for a group's age range, for example "284-150 days ago".
@@ -1255,8 +1452,8 @@ def parse_arguments():
     Returns:
         argparse.Namespace: mode, question, conversation_index, search_kind,
             top_k, context_turns_before, merge_distance, show_window,
-            embedding_model, keyword_weight, sweep_weights, max_probes,
-            fresh_probes, verbose.
+            embedding_model, keyword_weight, use_notes, note_weight, sweep_weights,
+            max_probes, fresh_probes, verbose.
 
     Example:
         arguments = parse_arguments()
@@ -1291,8 +1488,9 @@ def parse_arguments():
         "--search-kind",
         choices=SEARCH_KIND_CHOICES,
         default=config.ANYTIME_SEARCH_KIND,
-        help=f"Only with --mode ask: meaning, keyword or both. The age check always "
-             f"compares all three. (default: {config.ANYTIME_SEARCH_KIND})",
+        help=f"Only with --mode ask: meaning, keyword or both; with --use-notes also notes "
+             f"or all. The checks always compare every available kind. "
+             f"(default: {config.ANYTIME_SEARCH_KIND})",
     )
     parser.add_argument(
         "--top-k",
@@ -1333,6 +1531,18 @@ def parse_arguments():
         default=config.ANYTIME_KEYWORD_WEIGHT,
         help=f"How much the keyword list counts next to the meaning list (weight 1) when "
              f"both are combined; 0 = meaning only. (default: {config.ANYTIME_KEYWORD_WEIGHT})",
+    )
+    parser.add_argument(
+        "--use-notes",
+        action="store_true",
+        help="Step 2: add the notes as a second way in (search kinds 'notes' and 'all'). "
+             "Notes are made once by the helper model (1 call per turn, saved, resumable).",
+    )
+    parser.add_argument(
+        "--note-weight",
+        type=float,
+        default=config.ANYTIME_NOTE_WEIGHT,
+        help=f"How much the notes list counts in the 'all' search. (default: {config.ANYTIME_NOTE_WEIGHT})",
     )
     parser.add_argument(
         "--sweep-weights",
@@ -1447,7 +1657,7 @@ def run_age_check_mode(anytime_search, conversation, arguments):
     file_name = (
         f"{conversation['conversation_id']}_age_check_top{arguments.top_k}"
         f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}"
-        f"_kw{arguments.keyword_weight}_{safe_model_name}.json"
+        f"_kw{arguments.keyword_weight}{notes_file_marker(arguments)}_{safe_model_name}.json"
     )
     output_path = config.ANYTIME_RESULTS_FOLDER / file_name
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1455,6 +1665,63 @@ def run_age_check_mode(anytime_search, conversation, arguments):
         json.dump(age_check_summary, output_file, indent=2, ensure_ascii=False)
 
     print(f"Saved: {config.show_path(output_path)}")
+
+
+def notes_file_marker(arguments):
+    """A short part for result file names, so runs with and without notes are kept apart.
+
+    Args:
+        arguments (argparse.Namespace): The terminal settings.
+
+    Returns:
+        str: "" without notes; "_notes<weight>" with notes, for example "_notes1.0".
+
+    Example:
+        notes_file_marker(arguments)  # -> "_notes1.0"
+    """
+    if not arguments.use_notes:
+        return ""
+    return f"_notes{arguments.note_weight}"
+
+
+def load_or_make_notes(conversation, arguments):
+    """Load the conversation's notes, making the missing ones with the helper model first.
+
+    The notes file is the same one the rest of the graph pipeline uses
+    (results/graph/notes_locomo_conversation<index>.json), so notes are made once.
+    It is saved after every turn: a stopped run continues where it stopped.
+
+    Args:
+        conversation (dict): The conversation (its turns are read).
+        arguments (argparse.Namespace): The terminal settings (conversation_index, verbose).
+
+    Returns:
+        list of dict: Every note of the conversation.
+
+    Raises:
+        AllKeysUsedUpError: If every Groq key is used up for today (notes made so
+            far are saved; run the same command tomorrow).
+
+    Example:
+        notes = load_or_make_notes(conversation, arguments)
+    """
+    notes_path = config.GRAPH_RESULTS_FOLDER / f"notes_locomo_conversation{arguments.conversation_index}.json"
+    groq_client = GroqClient()
+    note_extractor = NoteExtractor(groq_client, verbose=arguments.verbose)
+
+    # Count the turns still to do, so the cost is clear before any call.
+    saved_notes, finished_turn_numbers = note_extractor.load_notes(notes_path)
+    turns_to_do = len(conversation["turns"]) - len(finished_turn_numbers)
+    print()
+    print(
+        f"Notes: {len(saved_notes)} saved in {config.show_path(notes_path)}; "
+        f"{turns_to_do} of {len(conversation['turns'])} turns still to read (1 helper call each)"
+    )
+
+    notes = note_extractor.extract_notes_from_conversation(conversation["turns"], save_path=notes_path)
+    if turns_to_do > 0:
+        groq_client.print_usage_summary()
+    return notes
 
 
 def build_reworded_questions(probes, original_questions):
@@ -1661,7 +1928,7 @@ def run_probe_check_mode(anytime_search, conversation, arguments):
     file_name = (
         f"{conversation['conversation_id']}_probe_check_top{arguments.top_k}"
         f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}"
-        f"_kw{arguments.keyword_weight}_{safe_model_name}.json"
+        f"_kw{arguments.keyword_weight}{notes_file_marker(arguments)}_{safe_model_name}.json"
     )
     output_path = config.ANYTIME_RESULTS_FOLDER / file_name
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1695,23 +1962,30 @@ def main():
         context_turns_before=arguments.context_turns_before,
         merge_distance=arguments.merge_distance,
         keyword_weight=arguments.keyword_weight,
+        note_weight=arguments.note_weight,
         verbose=arguments.verbose,
     )
     anytime_search.show_summary()
 
-    if arguments.mode == "ask":
-        run_ask_mode(anytime_search, arguments)
-    elif arguments.mode == "age-check":
-        run_age_check_mode(anytime_search, conversation, arguments)
-    elif arguments.mode == "weight-sweep":
-        run_weight_sweep_mode(anytime_search, conversation, arguments)
-    else:
-        # The reworded questions are saved after each one, so a stop loses nothing.
-        try:
+    # Notes and reworded questions are saved after each one, so a stop loses nothing.
+    try:
+        # Step 2: the notes as a second way in.
+        if arguments.use_notes:
+            notes = load_or_make_notes(conversation, arguments)
+            anytime_search.add_notes(notes)
+            print(f"Notes added:     {len(notes)} notes (note weight {arguments.note_weight} in 'all')")
+
+        if arguments.mode == "ask":
+            run_ask_mode(anytime_search, arguments)
+        elif arguments.mode == "age-check":
+            run_age_check_mode(anytime_search, conversation, arguments)
+        elif arguments.mode == "weight-sweep":
+            run_weight_sweep_mode(anytime_search, conversation, arguments)
+        else:
             run_probe_check_mode(anytime_search, conversation, arguments)
-        except AllKeysUsedUpError as error:
-            print()
-            print(error)
+    except AllKeysUsedUpError as error:
+        print()
+        print(error)
 
 
 if __name__ == "__main__":
