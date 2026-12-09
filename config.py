@@ -503,6 +503,15 @@ ANYTIME_SHOW_WINDOW = 0
 # 60 is the usual value; a bigger number makes lower ranks count a bit more.
 ANYTIME_FUSION_CONSTANT = 60
 
+# How much the keyword list counts next to the meaning list (weight 1) when
+# both are combined. 0 = meaning only. Probe check on conv-42 (bge-base):
+# with weight 1, combining HURT reworded questions (64.3% vs 71.4% meaning only),
+# so run --mode weight-sweep and set the best weight here.
+ANYTIME_KEYWORD_WEIGHT = 1.0
+
+# The keyword weights --mode weight-sweep compares.
+ANYTIME_SWEEP_KEYWORD_WEIGHTS = [1.0, 0.7, 0.5, 0.3, 0.2, 0.1, 0.0]
+
 # Where the age check saves its results.
 ANYTIME_RESULTS_FOLDER = GRAPH_RESULTS_FOLDER / "anytime_search"
 

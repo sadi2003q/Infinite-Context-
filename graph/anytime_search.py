@@ -27,6 +27,10 @@ Two modes:
                (graph/reworded_probes.py). This is the real "any corner" test:
                can old memories be found when the new message uses different
                words? One helper call per question, made once and saved.
+    weight-sweep  No Groq calls: runs the age check on the original AND the saved
+               reworded questions for several keyword weights (how much the
+               keyword list counts next to the meaning list), to pick the weight
+               that does well on both. Needs probe-check to have been run once.
     age-check  Uses LoCoMo's own questions (no Groq calls). For every question,
                checks whether one of its evidence turns is in the top results, then
                groups the questions by how old their evidence is (oldest third,
@@ -49,6 +53,14 @@ How to run (from the project folder, with the memory-harness environment on):
     python -m graph.anytime_search \
         --mode probe-check \
         --max-probes 10
+
+    python -m graph.anytime_search \
+        --mode weight-sweep
+
+Both checks also print a "miss report": hit rates by LoCoMo question type, by
+number of evidence turns, and (probe check) by whether the reworded question
+still shares words with its answer. It shows WHY questions are missed, so the
+right graph part is built next.
 
 Only probe-check makes Groq calls (helper model, once per question). The embedding model runs on this computer and every
 turn's numbers are cached (config.EMBEDDING_CACHE_FOLDER), so the second run is fast.
@@ -83,7 +95,7 @@ from harness.groq_client import GroqClient
 SEARCH_KIND_CHOICES = ["meaning", "keyword", "both"]
 
 # The two modes of this script.
-MODE_CHOICES = ["ask", "age-check", "probe-check"]
+MODE_CHOICES = ["ask", "age-check", "probe-check", "weight-sweep"]
 
 # The usual BM25 settings (the same values as graph/flat_search.py):
 #   BM25_WORD_REPEAT_LIMIT ("k1") - how fast extra repeats of a word stop adding
@@ -108,6 +120,9 @@ class AnytimeSearch:
             config.ANYTIME_FUSION_CONSTANT).
         merge_distance (int): Turns this close to a better result are the same
             "moment" and are skipped (see config.ANYTIME_MERGE_DISTANCE).
+        keyword_weight (float): How much the keyword list counts next to the
+            meaning list when both are combined (see config.ANYTIME_KEYWORD_WEIGHT).
+            Can be changed between searches (the weight sweep does this).
         verbose (bool): If True, every function prints what it received and returned.
         turn_dates (list of datetime or None): The date of every turn (None if
             the date could not be read).
@@ -131,6 +146,7 @@ class AnytimeSearch:
         context_turns_before=config.ANYTIME_CONTEXT_TURNS_BEFORE,
         fusion_constant=config.ANYTIME_FUSION_CONSTANT,
         merge_distance=config.ANYTIME_MERGE_DISTANCE,
+        keyword_weight=config.ANYTIME_KEYWORD_WEIGHT,
         verbose=False,
     ):
         """Get the search ready: read the dates, turn every turn into numbers, count word rarity.
@@ -145,6 +161,9 @@ class AnytimeSearch:
             merge_distance (int): 0 or more. A turn this close (in turns) to a
                 better result is skipped, because it belongs to the same moment.
                 0 = no merging. Default: config.ANYTIME_MERGE_DISTANCE.
+            keyword_weight (float): 0 or more. How much the keyword list counts
+                next to the meaning list (weight 1) when both are combined.
+                0 = meaning only. Default: config.ANYTIME_KEYWORD_WEIGHT.
             verbose (bool): If True, every function prints what it received and
                 returned. Default: False.
 
@@ -152,8 +171,9 @@ class AnytimeSearch:
             None.
 
         Raises:
-            ValueError: If the conversation has no turns, context_turns_before or
-                merge_distance is below 0, or fusion_constant is 0 or less.
+            ValueError: If the conversation has no turns, context_turns_before,
+                merge_distance or keyword_weight is below 0, or fusion_constant
+                is 0 or less.
 
         Example:
             anytime_search = AnytimeSearch(conversation, context_turns_before=1, verbose=True)
@@ -167,12 +187,15 @@ class AnytimeSearch:
             raise ValueError(f"fusion_constant must be more than 0, not {fusion_constant}")
         if merge_distance < 0:
             raise ValueError(f"merge_distance must be 0 or more, not {merge_distance}")
+        if keyword_weight < 0:
+            raise ValueError(f"keyword_weight must be 0 or more, not {keyword_weight}")
 
         self.conversation_id = conversation["conversation_id"]
         self.turns = conversation["turns"]
         self.context_turns_before = context_turns_before
         self.fusion_constant = fusion_constant
         self.merge_distance = merge_distance
+        self.keyword_weight = keyword_weight
         self.verbose = verbose
 
         # Step 1: read every turn's date and find "today" (the newest date).
@@ -240,6 +263,7 @@ class AnytimeSearch:
         print(f"Embedding model: {config.EMBEDDING_MODEL_NAME}")
         print(f"Context turns:   each turn is read with {self.context_turns_before} turn(s) before it")
         print(f"Merging:         turns within {self.merge_distance} of a better result count as the same moment")
+        print(f"Keyword weight:  {self.keyword_weight} (meaning list = 1; used when both are combined)")
 
     def search(self, message, search_kind=config.ANYTIME_SEARCH_KIND, top_k=config.ANYTIME_TOP_K):
         """Find the turns most related to a message, from any time in the conversation.
@@ -289,7 +313,10 @@ class AnytimeSearch:
         else:
             meaning_ranking = self._rank_turns(meaning_similarities, keep_zero_scores=True)
             keyword_ranking = self._rank_turns(keyword_scores, keep_zero_scores=False)
-            ranked_turns = self._combine_rankings([meaning_ranking, keyword_ranking])
+            ranked_turns = self._combine_rankings(
+                [meaning_ranking, keyword_ranking],
+                [1.0, self.keyword_weight],
+            )
 
         # Step 3: go down the ranked list and keep the best top_k MOMENTS.
         # A turn right next to a turn already kept is the same moment, so it is
@@ -360,7 +387,7 @@ class AnytimeSearch:
                 print(f"   {marker} {shown_turn['speaker']}: {self._shorten(shown_turn['text'], 150)}")
             print()
 
-    def run_age_check(self, questions, top_k=config.ANYTIME_TOP_K):
+    def run_age_check(self, questions, top_k=config.ANYTIME_TOP_K, search_kinds=None, show_progress=True):
         """Check whether old evidence is found as often as new evidence, for all three search kinds.
 
         For every question with evidence turns (abstention questions are skipped),
@@ -373,6 +400,13 @@ class AnytimeSearch:
         Args:
             questions (list of dict): The conversation's questions in the common format.
             top_k (int): How many turns count as found, 1 or more. Default: config.ANYTIME_TOP_K.
+            search_kinds (list of str or None): Which search kinds to run. None =
+                all three. Kinds not run get 0 hits. Default: None.
+            show_progress (bool): Show the progress bar. Default: True.
+
+        Extra keys a question may carry (used only for the miss report):
+            question_type (str), wording (str, probe check: "shares no words" or
+            "shares some words").
 
         Returns:
             dict: {
@@ -383,6 +417,8 @@ class AnytimeSearch:
                 "overall": {"questions": int, "hits": {...}, "hit_rates": {...}},
                 "age_gaps": {search kind: newest-third hit rate minus oldest-third hit rate
                              (points), or None when one of the two groups has no questions},
+                "breakdowns": {breakdown name: {group: counter}} for the miss report
+                              ("question type", "evidence turns", and "wording" when given),
                 "per_question": list of dict (question_id, age_group, evidence turns, hit per kind)
             }
 
@@ -408,8 +444,11 @@ class AnytimeSearch:
         overall = self._make_empty_counter()
 
         # Step 3: search every question with every search kind.
+        if search_kinds is None:
+            search_kinds = SEARCH_KIND_CHOICES
+
         per_question = []
-        for question in tqdm(usable_questions, desc="Age check", unit="question"):
+        for question in tqdm(usable_questions, desc="Age check", unit="question", disable=not show_progress):
             oldest_evidence_turn = min(question["evidence_turn_numbers"])
             group_name = self._find_age_group(oldest_evidence_turn)
             days_ago = self._days_ago(oldest_evidence_turn)
@@ -420,10 +459,13 @@ class AnytimeSearch:
                 "evidence_turn_numbers": question["evidence_turn_numbers"],
                 "age_group": group_name,
                 "days_ago": days_ago,
+                "question_type": question.get("question_type", "unknown"),
+                "evidence_turns": self._describe_evidence_count(question["evidence_turn_numbers"]),
+                "wording": question.get("wording"),
                 "hit": {},
             }
 
-            for search_kind in SEARCH_KIND_CHOICES:
+            for search_kind in search_kinds:
                 results = self.search(question["question"], search_kind=search_kind, top_k=top_k)
                 found_turn_numbers = self._list_covered_turn_numbers(results)
                 is_hit = self._any_evidence_found(question["evidence_turn_numbers"], found_turn_numbers)
@@ -456,16 +498,27 @@ class AnytimeSearch:
             oldest_rate = groups["oldest third"]["hit_rates"][search_kind]
             age_gaps[search_kind] = newest_rate - oldest_rate
 
+        # Step 5: the miss report: the same hit rates, split in other ways.
+        breakdowns = {
+            "question type": self._count_by(per_question, "question_type"),
+            "evidence turns": self._count_by(per_question, "evidence_turns"),
+        }
+        wording_counters = self._count_by(per_question, "wording")
+        if len(wording_counters) > 0:
+            breakdowns["wording"] = wording_counters
+
         age_check_summary = {
             "conversation_id": self.conversation_id,
             "top_k": top_k,
             "context_turns_before": self.context_turns_before,
             "merge_distance": self.merge_distance,
+            "keyword_weight": self.keyword_weight,
             "embedding_model": config.EMBEDDING_MODEL_NAME,
             "number_of_questions": len(usable_questions),
             "groups": groups,
             "overall": overall,
             "age_gaps": age_gaps,
+            "breakdowns": breakdowns,
             "per_question": per_question,
         }
         self._print("run_age_check", f"returned overall hit rates {overall['hit_rates']}")
@@ -516,9 +569,105 @@ class AnytimeSearch:
         print("Age gap (newest third minus oldest third, in points): " + ", ".join(gap_parts))
         print("Close to 0 = old memories are found as often as new ones (n/a = a group has no questions).")
 
+    def show_miss_report(self, age_check_summary):
+        """Print the miss report: hit rates split by question type, evidence turns and wording.
+
+        It shows WHY questions are missed. For example, if multi-hop questions
+        (answer spread over several turns) are missed most, links between notes
+        are the graph part to build first.
+
+        Args:
+            age_check_summary (dict): From run_age_check().
+
+        Returns:
+            None. The tables are printed.
+
+        Example:
+            anytime_search.show_miss_report(age_check_summary)
+        """
+        for breakdown_name in age_check_summary["breakdowns"]:
+            counters = age_check_summary["breakdowns"][breakdown_name]
+
+            print()
+            print(f"Miss report by {breakdown_name}:")
+            print(f"{'Group':<34}{'Questions':>10}{'Keyword':>11}{'Meaning':>11}{'Both':>11}")
+
+            # Biggest groups first, so the important lines are on top.
+            group_names = list(counters.keys())
+            group_names.sort(key=self._make_group_size_key(counters))
+            for group_name in group_names:
+                self._print_table_line(group_name, counters[group_name])
+
     # ==================================================================
     # PRIVATE FUNCTIONS (small steps used inside the class)
     # ==================================================================
+    def _describe_evidence_count(self, evidence_turn_numbers):
+        """Name the evidence group of a question: one evidence turn or several.
+
+        Args:
+            evidence_turn_numbers (list of int): The question's evidence turns.
+
+        Returns:
+            str: "1 evidence turn" or "2+ evidence turns" (answer spread over turns).
+
+        Example:
+            self._describe_evidence_count([12, 40])  # -> "2+ evidence turns"
+        """
+        if len(evidence_turn_numbers) <= 1:
+            return "1 evidence turn"
+        return "2+ evidence turns"
+
+    def _count_by(self, per_question, record_key):
+        """Count questions and hits per value of one key (for the miss report).
+
+        Args:
+            per_question (list of dict): The question records of run_age_check.
+            record_key (str): For example "question_type". Records whose value
+                is None are skipped.
+
+        Returns:
+            dict: {value: filled counter (questions, hits, hit_rates)}. Empty if
+                every record has None.
+
+        Example:
+            self._count_by(per_question, "question_type")
+            # -> {"multi_hop": {"questions": 40, "hit_rates": {"meaning": 55.0, ...}}, ...}
+        """
+        counters = {}
+        for question_record in per_question:
+            group_name = question_record[record_key]
+            if group_name is None:
+                continue
+
+            if group_name not in counters:
+                counters[group_name] = self._make_empty_counter()
+
+            counter = counters[group_name]
+            counter["questions"] = counter["questions"] + 1
+            for search_kind in question_record["hit"]:
+                if question_record["hit"][search_kind]:
+                    counter["hits"][search_kind] = counter["hits"][search_kind] + 1
+
+        for group_name in counters:
+            self._fill_hit_rates(counters[group_name])
+        return counters
+
+    def _make_group_size_key(self, counters):
+        """Make a sorting key that puts the groups with the most questions first.
+
+        Args:
+            counters (dict): {group name: counter}.
+
+        Returns:
+            function: Takes a group name, returns minus its number of questions.
+
+        Example:
+            names.sort(key=self._make_group_size_key(counters))
+        """
+        def group_size_key(group_name):
+            return -counters[group_name]["questions"]
+        return group_size_key
+
     def _read_date(self, date_text):
         """Read a LoCoMo date such as "1:56 pm on 8 May, 2023" into a datetime.
 
@@ -725,31 +874,35 @@ class AnytimeSearch:
         turn_index, score = ranked_turn
         return (-score, turn_index)
 
-    def _combine_rankings(self, rankings):
-        """Combine several ranked lists into one ("reciprocal rank fusion").
+    def _combine_rankings(self, rankings, weights):
+        """Combine several ranked lists into one (weighted "reciprocal rank fusion").
 
-        Each turn gets 1 / (fusion constant + rank) from every list it is in, and
-        the parts are added. A turn near the top of both lists wins; a turn at the
-        top of only one list still scores well. No tuning of score sizes is needed.
+        Each turn gets weight / (fusion constant + rank) from every list it is in,
+        and the parts are added. A turn near the top of both lists wins; a turn at
+        the top of only one list still scores well. A list with a small weight
+        counts less: with weight 0 it does not count at all.
 
         Args:
             rankings (list of list of tuple): Lists from _rank_turns, best first.
+            weights (list of float): One weight (0 or more) per list, same order.
 
         Returns:
             list of tuple: (turn index, combined score), best first.
 
         Example:
-            meaning list [(7, 0.6), (3, 0.5)] and keyword list [(3, 8.1)]
-            -> turn 3: 1/62 + 1/61, turn 7: 1/61  -> [(3, 0.0325), (7, 0.0164)]
+            meaning list [(7, 0.6), (3, 0.5)] (weight 1) and keyword list [(3, 8.1)] (weight 0.5)
+            -> turn 3: 1/62 + 0.5/61, turn 7: 1/61  -> [(3, 0.0243), (7, 0.0164)]
         """
         combined_scores = {}
-        for ranking in rankings:
+        for list_position in range(len(rankings)):
+            ranking = rankings[list_position]
+            weight = weights[list_position]
             for rank_position in range(len(ranking)):
                 turn_index = ranking[rank_position][0]
                 rank = rank_position + 1
                 if turn_index not in combined_scores:
                     combined_scores[turn_index] = 0.0
-                combined_scores[turn_index] = combined_scores[turn_index] + 1.0 / (self.fusion_constant + rank)
+                combined_scores[turn_index] = combined_scores[turn_index] + weight / (self.fusion_constant + rank)
 
         combined_ranking = []
         for turn_index in combined_scores:
@@ -1102,7 +1255,8 @@ def parse_arguments():
     Returns:
         argparse.Namespace: mode, question, conversation_index, search_kind,
             top_k, context_turns_before, merge_distance, show_window,
-            embedding_model, max_probes, fresh_probes, verbose.
+            embedding_model, keyword_weight, sweep_weights, max_probes,
+            fresh_probes, verbose.
 
     Example:
         arguments = parse_arguments()
@@ -1117,7 +1271,8 @@ def parse_arguments():
         default="ask",
         help="ask = type messages and see the turns found; "
              "age-check = are old memories found as often as new ones? (LoCoMo questions, no Groq calls); "
-             "probe-check = the same with reworded questions (helper calls, made once). (default: ask)",
+             "probe-check = the same with reworded questions (helper calls, made once); "
+             "weight-sweep = compare keyword weights on both question sets (no calls). (default: ask)",
     )
     parser.add_argument(
         "--question",
@@ -1171,6 +1326,21 @@ def parse_arguments():
         default=config.ANYTIME_EMBEDDING_MODEL_NAME,
         help=f"A sentence-transformers model name, to compare models. "
              f"(default: {config.ANYTIME_EMBEDDING_MODEL_NAME})",
+    )
+    parser.add_argument(
+        "--keyword-weight",
+        type=float,
+        default=config.ANYTIME_KEYWORD_WEIGHT,
+        help=f"How much the keyword list counts next to the meaning list (weight 1) when "
+             f"both are combined; 0 = meaning only. (default: {config.ANYTIME_KEYWORD_WEIGHT})",
+    )
+    parser.add_argument(
+        "--sweep-weights",
+        type=float,
+        nargs="+",
+        default=config.ANYTIME_SWEEP_KEYWORD_WEIGHTS,
+        help=f"Only with --mode weight-sweep: the keyword weights to compare. "
+             f"(default: {config.ANYTIME_SWEEP_KEYWORD_WEIGHTS})",
     )
     parser.add_argument(
         "--max-probes",
@@ -1270,12 +1440,14 @@ def run_age_check_mode(anytime_search, conversation, arguments):
     """
     age_check_summary = anytime_search.run_age_check(conversation["questions"], arguments.top_k)
     anytime_search.show_age_check(age_check_summary)
+    anytime_search.show_miss_report(age_check_summary)
 
     # Save everything (including every question's result) for later comparison.
     safe_model_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
     file_name = (
         f"{conversation['conversation_id']}_age_check_top{arguments.top_k}"
-        f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}_{safe_model_name}.json"
+        f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}"
+        f"_kw{arguments.keyword_weight}_{safe_model_name}.json"
     )
     output_path = config.ANYTIME_RESULTS_FOLDER / file_name
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1283,6 +1455,154 @@ def run_age_check_mode(anytime_search, conversation, arguments):
         json.dump(age_check_summary, output_file, indent=2, ensure_ascii=False)
 
     print(f"Saved: {config.show_path(output_path)}")
+
+
+def build_reworded_questions(probes, original_questions):
+    """Turn saved probes into questions in the common format, with the reworded text.
+
+    Each question keeps its LoCoMo question type and gets a "wording" group for
+    the miss report ("shares no words" or "shares some words" with its answer).
+
+    Args:
+        probes (list of dict): From RewordedProbeMaker.make_probes (or its saved file).
+        original_questions (list of dict): The conversation's questions (for the types).
+
+    Returns:
+        list of dict: One question per probe, in probe order.
+
+    Example:
+        reworded_questions = build_reworded_questions(probes, conversation["questions"])
+        # reworded_questions[0]["question"] -> "Has Nate ever come out on top in a gaming competition?"
+    """
+    # The question type of every original question, by id.
+    question_type_by_id = {}
+    for original_question in original_questions:
+        question_type_by_id[original_question["question_id"]] = original_question["question_type"]
+
+    reworded_questions = []
+    for probe in probes:
+        wording = "shares some words"
+        if len(probe["shared_words"]) == 0:
+            wording = "shares no words"
+
+        reworded_question = {
+            "question_id": probe["question_id"],
+            "question": probe["reworded_question"],
+            "question_type": question_type_by_id.get(probe["question_id"], "unknown"),
+            "evidence_turn_numbers": probe["evidence_turn_numbers"],
+            "is_abstention": False,
+            "wording": wording,
+        }
+        reworded_questions.append(reworded_question)
+    return reworded_questions
+
+
+def run_weight_sweep_mode(anytime_search, conversation, arguments):
+    """Compare keyword weights on the original and the saved reworded questions (no Groq calls).
+
+    For every weight, the combined search ("both") is checked on both question
+    sets. Weight 0 = meaning only. The best weight does well on BOTH sets:
+    original questions reward keywords, reworded questions punish them.
+
+    Args:
+        anytime_search (AnytimeSearch): The search (its keyword_weight is changed and restored).
+        conversation (dict): The conversation.
+        arguments (argparse.Namespace): The terminal settings (sweep_weights, top_k).
+
+    Returns:
+        None. The table is printed and saved in config.ANYTIME_RESULTS_FOLDER.
+
+    Example:
+        run_weight_sweep_mode(anytime_search, conversation, arguments)
+    """
+    # Step 1: the saved reworded questions (made by --mode probe-check).
+    probes_path = config.ANYTIME_RESULTS_FOLDER / f"{conversation['conversation_id']}_reworded_probes.json"
+    if not probes_path.exists():
+        print(f"{config.show_path(probes_path)} does not exist yet. Run --mode probe-check first.")
+        return
+
+    with open(probes_path, "r", encoding="utf-8") as probes_file:
+        probes = json.load(probes_file)
+    reworded_questions = build_reworded_questions(probes, conversation["questions"])
+
+    # Step 2: the same questions in their original wording (only those with a probe).
+    probe_question_ids = []
+    for probe in probes:
+        probe_question_ids.append(probe["question_id"])
+
+    original_questions = []
+    for question in conversation["questions"]:
+        if question["question_id"] in probe_question_ids:
+            original_questions.append(question)
+
+    # Step 3: every weight on both question sets (combined search only).
+    starting_weight = anytime_search.keyword_weight
+    sweep_rows = []
+    for keyword_weight in tqdm(arguments.sweep_weights, desc="Weight sweep", unit="weight"):
+        anytime_search.keyword_weight = keyword_weight
+        original_summary = anytime_search.run_age_check(original_questions, arguments.top_k, ["both"], show_progress=False)
+        reworded_summary = anytime_search.run_age_check(reworded_questions, arguments.top_k, ["both"], show_progress=False)
+
+        sweep_row = {
+            "keyword_weight": keyword_weight,
+            "original_hit_rate": original_summary["overall"]["hit_rates"]["both"],
+            "original_age_gap": original_summary["age_gaps"]["both"],
+            "reworded_hit_rate": reworded_summary["overall"]["hit_rates"]["both"],
+            "reworded_age_gap": reworded_summary["age_gaps"]["both"],
+        }
+        sweep_row["average_hit_rate"] = (sweep_row["original_hit_rate"] + sweep_row["reworded_hit_rate"]) / 2
+        sweep_rows.append(sweep_row)
+    anytime_search.keyword_weight = starting_weight
+
+    # Step 4: print the table, best average first marked with "<- best".
+    best_row = sweep_rows[0]
+    for sweep_row in sweep_rows:
+        if sweep_row["average_hit_rate"] > best_row["average_hit_rate"]:
+            best_row = sweep_row
+
+    print()
+    print(
+        f"Weight sweep: {conversation['conversation_id']}, {len(reworded_questions)} questions, "
+        f"combined search, hit = evidence in the top {arguments.top_k}"
+    )
+    print("-" * 78)
+    print(f"{'Keyword weight':<16}{'Original':>11}{'Age gap':>10}{'Reworded':>11}{'Age gap':>10}{'Average':>11}")
+    for sweep_row in sweep_rows:
+        best_marker = "  <- best" if sweep_row is best_row else ""
+        print(
+            f"{sweep_row['keyword_weight']:<16}"
+            f"{sweep_row['original_hit_rate']:>10.1f}%{format_age_gap(sweep_row['original_age_gap']):>10}"
+            f"{sweep_row['reworded_hit_rate']:>10.1f}%{format_age_gap(sweep_row['reworded_age_gap']):>10}"
+            f"{sweep_row['average_hit_rate']:>10.1f}%{best_marker}"
+        )
+    print("-" * 78)
+    print("Weight 0 = meaning only. Set the best weight as ANYTIME_KEYWORD_WEIGHT in config.py.")
+
+    # Step 5: save the table.
+    safe_model_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
+    output_path = config.ANYTIME_RESULTS_FOLDER / f"{conversation['conversation_id']}_weight_sweep_top{arguments.top_k}_{safe_model_name}.json"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as output_file:
+        json.dump(sweep_rows, output_file, indent=2, ensure_ascii=False)
+    print(f"Saved: {config.show_path(output_path)}")
+
+
+def format_age_gap(age_gap):
+    """Short text for an age gap, for example "+3.4" or "n/a".
+
+    Args:
+        age_gap (float or None): Points, or None when a group had no questions.
+
+    Returns:
+        str.
+
+    Example:
+        format_age_gap(3.4)   # -> "+3.4"
+        format_age_gap(None)  # -> "n/a"
+    """
+    if age_gap is None:
+        return "n/a"
+    return f"{age_gap:+.1f}"
 
 
 def run_probe_check_mode(anytime_search, conversation, arguments):
@@ -1316,17 +1636,10 @@ def run_probe_check_mode(anytime_search, conversation, arguments):
     )
 
     # Step 2: questions in the common format, with the reworded text.
-    reworded_questions = []
+    reworded_questions = build_reworded_questions(probes, conversation["questions"])
     fully_reworded_count = 0
-    for probe in probes:
-        reworded_question = {
-            "question_id": probe["question_id"],
-            "question": probe["reworded_question"],
-            "evidence_turn_numbers": probe["evidence_turn_numbers"],
-            "is_abstention": False,
-        }
-        reworded_questions.append(reworded_question)
-        if len(probe["shared_words"]) == 0:
+    for reworded_question in reworded_questions:
+        if reworded_question["wording"] == "shares no words":
             fully_reworded_count = fully_reworded_count + 1
 
     # Step 3: the same age check, on the reworded questions.
@@ -1336,6 +1649,8 @@ def run_probe_check_mode(anytime_search, conversation, arguments):
     probe_check_summary["probes_file"] = config.show_path(probes_path)
 
     anytime_search.show_age_check(probe_check_summary, title="Probe check (reworded questions)")
+    anytime_search.show_miss_report(probe_check_summary)
+    print()
     print(
         f"{fully_reworded_count} of {len(probes)} reworded questions share no words with their "
         f"answer turns (names not counted). See {config.show_path(probes_path)}"
@@ -1345,7 +1660,8 @@ def run_probe_check_mode(anytime_search, conversation, arguments):
     safe_model_name = config.EMBEDDING_MODEL_NAME.replace("/", "__")
     file_name = (
         f"{conversation['conversation_id']}_probe_check_top{arguments.top_k}"
-        f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}_{safe_model_name}.json"
+        f"_context{arguments.context_turns_before}_merge{arguments.merge_distance}"
+        f"_kw{arguments.keyword_weight}_{safe_model_name}.json"
     )
     output_path = config.ANYTIME_RESULTS_FOLDER / file_name
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1378,6 +1694,7 @@ def main():
         conversation,
         context_turns_before=arguments.context_turns_before,
         merge_distance=arguments.merge_distance,
+        keyword_weight=arguments.keyword_weight,
         verbose=arguments.verbose,
     )
     anytime_search.show_summary()
@@ -1386,6 +1703,8 @@ def main():
         run_ask_mode(anytime_search, arguments)
     elif arguments.mode == "age-check":
         run_age_check_mode(anytime_search, conversation, arguments)
+    elif arguments.mode == "weight-sweep":
+        run_weight_sweep_mode(anytime_search, conversation, arguments)
     else:
         # The reworded questions are saved after each one, so a stop loses nothing.
         try:
