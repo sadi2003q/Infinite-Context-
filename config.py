@@ -608,6 +608,37 @@ ANSWER_CHECK_MAX_OUTPUT_TOKENS = 512
 # reworded questions. False = it answers straight away.
 ANSWER_CHECK_THINK_FIRST = True
 
+# ------------------------------------------------------------------
+# Search benchmark (graph/search_benchmark.py): which search makes a small
+# memory feel infinite? No model and no Groq call: every vector comes from the
+# embedding cache. Measures "any / all evidence inside" the memory.
+# ------------------------------------------------------------------
+# Conversations to compare (0 = conv-48, 1 = conv-42); with 2 or more they are
+# also joined into one long history (the length test).
+SEARCH_BENCHMARK_CONVERSATIONS = [0, 1]
+
+# Memory budgets (tokens) and the one used for age groups, multi-hop and the length test.
+SEARCH_BENCHMARK_BUDGETS = [150, 300, 600]
+SEARCH_BENCHMARK_MAIN_BUDGET = 300
+
+# How many ranked turns the packers choose from.
+SEARCH_BENCHMARK_POOL_SIZE = 60
+
+# Graph settings: links kept per note / sentence, start items, PageRank.
+# Damping 0.5 = half the walk jumps back to the start items each step (as in HippoRAG).
+SEARCH_BENCHMARK_LINKS_PER_NODE = 6
+SEARCH_BENCHMARK_SEED_ITEMS = 10
+SEARCH_BENCHMARK_DAMPING = 0.5
+SEARCH_BENCHMARK_PAGERANK_STEPS = 30
+
+# Variety packer (Maximal Marginal Relevance): 1.0 = relevance only, 0.0 = difference only.
+SEARCH_BENCHMARK_VARIETY_BALANCE = 0.7
+
+# Rows printed in each leaderboard (plain meaning search and the old graph are always shown).
+SEARCH_BENCHMARK_ROWS_SHOWN = 20
+
+SEARCH_BENCHMARK_RESULTS_FOLDER = GRAPH_RESULTS_FOLDER / "search_benchmark"
+
 # Where the age check saves its results.
 ANYTIME_RESULTS_FOLDER = GRAPH_RESULTS_FOLDER / "anytime_search"
 

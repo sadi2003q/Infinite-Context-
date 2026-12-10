@@ -957,6 +957,51 @@ class AnytimeSearch:
         """
         return self._any_evidence_found(evidence_turn_numbers, turn_numbers)
 
+    def get_turn_sentences(self):
+        """Every turn split into sentences, each with its meaning vector (used by graph/search_benchmark.py).
+
+        Captions are shortened first, exactly as in the memory, so the vectors
+        come from the cache made by the focused memory.
+
+        Returns:
+            list of list of tuple: One list per turn of (sentence, vector).
+
+        Example:
+            sentences = anytime_search.get_turn_sentences()
+            sentences[401][0]  # -> ("Hey Joanna, I'm no writer like you, ...", array([...]))
+        """
+        self._prepare_turn_sentences()
+        return self.turn_sentences
+
+    def make_turn_memory_piece(self, turn_index):
+        """The memory text one turn adds: its date, the turn (and the turn before it when very short).
+
+        Args:
+            turn_index (int): The turn's position in self.turns.
+
+        Returns:
+            tuple: (text, list of turn numbers the text stands for).
+
+        Example:
+            anytime_search.make_turn_memory_piece(605)
+            # -> ("[9 November 2022]\nNate: Turtles really bring me joy ...", [605])
+        """
+        return self._make_single_turn_piece(turn_index)
+
+    def count_memory_tokens(self, text):
+        """Rough token count used for every memory budget (about 4 characters per token).
+
+        Args:
+            text (str): Any text.
+
+        Returns:
+            int: At least 1.
+
+        Example:
+            anytime_search.count_memory_tokens("Nate got a third turtle.")  # -> 6
+        """
+        return self._count_tokens(text)
+
     def show_miss_report(self, age_check_summary):
         """Print the miss report: hit rates split by question type, evidence turns and wording.
 
