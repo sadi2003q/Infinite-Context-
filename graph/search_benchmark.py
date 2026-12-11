@@ -46,6 +46,19 @@ Packers (how the ranked turns are put into the budget):
                most of the still-uncovered relevant candidates per token
     focused    like rank, but after the 3 best pieces each turn keeps only its sentences
                closest to the question (the overnight answer-check setting)
+    sentence_pack  SPACE SAVER: the best piece stays whole, then the memory is filled
+               with single SENTENCES (at most 2 per turn) from many turns; a sentence
+               that repeats one already kept is skipped
+    note_pack  SPACE SAVER: the 3 best pieces stay whole, then every other turn is
+               replaced by its short dated note (closest to the question)
+
+Two ways to count a question as found:
+    evidence inside  - an evidence TURN is in the memory (any / all). Generous for the
+                       space savers: one kept sentence or note counts as the whole turn.
+    answer inside    - every word of the correct ANSWER appears somewhere in the memory
+                       text (small words such as "the" are ignored). Strict: an answer
+                       written differently ("7 May" vs "last Sunday") is not found.
+    The true "the memory holds the answer" rate lies between the two.
 
 Histories:
     Each chosen conversation alone, and (with 2 or more) all of them JOINED into one
@@ -60,6 +73,14 @@ How to run (from the project folder, memory-harness environment on):
         --conversation-indexes 1 \\
         --budgets 300 \\
         --methods meaning all all+note_graph
+
+    Space test (the old packers against the two space savers):
+
+    python -m graph.search_benchmark \\
+        --conversation-indexes 0 1 \\
+        --methods all \\
+        --packers rank focused sentence_pack note_pack \\
+        --budgets 150 300 600
 
 Output: a leaderboard per history, a length table, and every number saved in
 results/graph/search_benchmark/.
@@ -115,10 +136,22 @@ PACKER_DESCRIPTIONS = {
     "variety": "relevant and different (Maximal Marginal Relevance)",
     "coverage": "most uncovered relevant candidates per token",
     "focused": "best first; after the top 3, only the closest sentences",
+    "sentence_pack": "space saver: best piece whole, then the best single sentences of many turns",
+    "note_pack": "space saver: top 3 pieces whole, then each turn's short dated note",
 }
 PACKER_CHOICES = list(PACKER_DESCRIPTIONS.keys())
 
 AGE_GROUP_NAMES = ["oldest third", "middle third", "newest third"]
+
+# Small words ignored by the "answer inside" check (they appear in almost every memory).
+ANSWER_SMALL_WORDS = {
+    "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "for", "with",
+    "by", "from", "as", "is", "was", "are", "were", "be", "been", "it", "its", "this",
+    "that", "these", "those", "he", "she", "they", "we", "i", "you", "his", "her",
+    "their", "our", "my", "your", "him", "them", "me", "us", "do", "does", "did",
+    "has", "have", "had", "will", "would", "can", "could", "about", "into", "than",
+    "then", "there", "so", "also", "just", "very", "some", "any", "not", "no",
+}
 
 # The usual BM25 settings (the same as graph/anytime_search.py).
 BM25_WORD_REPEAT_LIMIT = 1.5
@@ -274,13 +307,15 @@ class SearchBenchmark:
             budget (int): The token budget, more than 0.
 
         Returns:
-            set of int: Global turn indexes whose words are inside the memory.
+            dict: {"inside": set of global turn indexes whose words are inside the memory,
+                   "text": the memory text itself (used by the "answer inside" check)}.
 
         Raises:
             ValueError: If the packer is unknown.
 
         Example:
-            inside = benchmark.pack("variety", ranking, question, 300)  # -> {12, 13, 605, ...}
+            packed = benchmark.pack("variety", ranking, question, 300)
+            packed["inside"]  # -> {12, 13, 605, ...}
         """
         candidates = []
         for ranked_turn in ranking[: config.SEARCH_BENCHMARK_POOL_SIZE]:
@@ -294,6 +329,10 @@ class SearchBenchmark:
             return self._pack_for_coverage(candidates, budget)
         if packer == "focused":
             return self._pack_focused(candidates, question["vector"], budget)
+        if packer == "sentence_pack":
+            return self._pack_sentences(candidates, question["vector"], budget)
+        if packer == "note_pack":
+            return self._pack_notes(candidates, question["vector"], budget)
 
         raise ValueError(f"Unknown packer {packer!r}; choose from {PACKER_CHOICES}")
 
@@ -308,7 +347,7 @@ class SearchBenchmark:
         Returns:
             dict: {"memory": name, "number_of_questions": int, "budgets": budgets,
                    "lines": {"<method> | <packer>": line}} where a line holds, per budget,
-                   any / all hit rates (percent), and at config.SEARCH_BENCHMARK_MAIN_BUDGET
+                   any / all / answer hit rates (percent), and at config.SEARCH_BENCHMARK_MAIN_BUDGET
                    the age groups, the age gap and the multi-hop rates. Each line also keeps
                    per-question hits for the length table.
 
@@ -327,8 +366,8 @@ class SearchBenchmark:
                 for packer in packers:
                     line = lines[f"{method} | {packer}"]
                     for budget in budgets:
-                        inside = self.pack(packer, ranking, question, budget)
-                        self._count_question(line, question, budget, inside)
+                        packed = self.pack(packer, ranking, question, budget)
+                        self._count_question(line, question, budget, packed["inside"], packed["text"])
                 progress_bar.update(1)
         progress_bar.close()
 
@@ -366,6 +405,7 @@ class SearchBenchmark:
         for budget in results["budgets"]:
             header = header + f"{'any@' + str(budget):>10}"
         header = header + f"{'all@' + str(main_budget):>10}{'age gap':>9}{'multi-hop all':>15}"
+        header = header + f"{'answer@' + str(main_budget):>12}{'multi-hop answer':>18}"
         print(header)
         print("-" * len(header))
 
@@ -382,10 +422,14 @@ class SearchBenchmark:
             text = text + f"{line['all'][main_budget]:>9.1f}%"
             text = text + f"{self._format_gap(line['age_gap']):>9}"
             text = text + f"{line['multi_hop_all']:>14.1f}%"
+            text = text + f"{line['answer'][main_budget]:>11.1f}%"
+            text = text + f"{line['multi_hop_answer']:>17.1f}%"
             print(text)
 
         print("-" * len(header))
         print("any = at least one evidence turn inside the memory; all = every evidence turn inside.")
+        print("answer = every word of the correct answer appears in the memory text (strict; "
+              "questions whose answer has no real words are left out).")
         print(f"age gap = any@{main_budget} newest third minus oldest third (close to 0 = age does not matter).")
         return order
 
@@ -460,11 +504,15 @@ class SearchBenchmark:
         """Collect every part's notes with their vectors, global turns and mention names.
 
         Returns:
-            None. Fills self.note_vectors, self.note_turns, self.note_mentions, self.notes_by_turn.
+            None. Fills self.note_vectors, self.note_turns, self.note_mentions,
+            self.note_texts (dated note text, as shown in a memory) and
+            self.notes_by_turn ({global turn index: [note positions]}).
         """
         vector_blocks = []
         self.note_turns = []
         self.note_mentions = []
+        self.note_texts = []
+        self.notes_by_turn = {}
         for part_position in range(len(self.parts)):
             anytime_search = self.parts[part_position]["search"]
             offset = self.part_offsets[part_position]
@@ -472,7 +520,17 @@ class SearchBenchmark:
 
             for note_position in range(len(anytime_search.notes)):
                 note = anytime_search.notes[note_position]
-                self.note_turns.append(offset + anytime_search.note_turn_indexes[note_position])
+                global_turn = offset + anytime_search.note_turn_indexes[note_position]
+                self.note_turns.append(global_turn)
+
+                # The note's text as a memory shows it (with its date in front).
+                self.note_texts.append(anytime_search.note_texts[note_position])
+
+                # Remember which notes belong to which turn (used by note_pack).
+                global_note_position = len(self.note_turns) - 1
+                if global_turn not in self.notes_by_turn:
+                    self.notes_by_turn[global_turn] = []
+                self.notes_by_turn[global_turn].append(global_note_position)
 
                 mentions = []
                 for mention in note.get("mentions", []):
@@ -626,8 +684,10 @@ class SearchBenchmark:
             conversation = part["conversation"]
 
             question_type_by_id = {}
+            answer_by_id = {}
             for question in conversation["questions"]:
                 question_type_by_id[question["question_id"]] = question["question_type"]
+                answer_by_id[question["question_id"]] = str(question.get("answer", ""))
 
             for probe in part["probes"]:
                 evidence = []
@@ -649,6 +709,8 @@ class SearchBenchmark:
                     "evidence": evidence,
                     "age_group": age_group,
                     "question_type": question_type_by_id.get(probe["question_id"], "unknown"),
+                    "answer": answer_by_id.get(probe["question_id"], ""),
+                    "answer_words": self._answer_words(answer_by_id.get(probe["question_id"], "")),
                 })
 
         # Question vectors from the cache (probe-check made them).
@@ -929,10 +991,11 @@ class SearchBenchmark:
         """Best first; skip pieces that do not fit or add nothing new; smaller pieces fill the gaps.
 
         Returns:
-            set of int: Turn indexes inside the memory.
+            dict: {"inside": set of turn indexes inside the memory, "text": the memory text}.
         """
         used_tokens = 0
         inside = set()
+        blocks = []
         for turn_index, score in candidates:
             piece = self.pieces[turn_index]
             if self._adds_nothing(piece, inside):
@@ -940,18 +1003,19 @@ class SearchBenchmark:
             if used_tokens + piece["tokens"] > budget:
                 continue
             used_tokens = used_tokens + piece["tokens"]
+            blocks.append((turn_index, piece["text"]))
             for covered_turn in piece["covered"]:
                 inside.add(covered_turn)
-        return inside
+        return {"inside": inside, "text": self._join_blocks(blocks)}
 
     def _pack_with_variety(self, candidates, budget):
         """Maximal Marginal Relevance: next piece = most relevant minus most similar to what is already chosen.
 
         Returns:
-            set of int: Turn indexes inside the memory.
+            dict: {"inside": set of turn indexes inside the memory, "text": the memory text}.
         """
         if len(candidates) == 0:
-            return set()
+            return {"inside": set(), "text": ""}
 
         relevance = self._normalize_scores(candidates)
         candidate_turns = []
@@ -964,6 +1028,7 @@ class SearchBenchmark:
         chosen_positions = []
         used_tokens = 0
         inside = set()
+        blocks = []
         while True:
             best_position = None
             best_value = None
@@ -987,9 +1052,10 @@ class SearchBenchmark:
             chosen_positions.append(best_position)
             piece = self.pieces[candidate_turns[best_position]]
             used_tokens = used_tokens + piece["tokens"]
+            blocks.append((candidate_turns[best_position], piece["text"]))
             for covered_turn in piece["covered"]:
                 inside.add(covered_turn)
-        return inside
+        return {"inside": inside, "text": self._join_blocks(blocks)}
 
     def _pack_for_coverage(self, candidates, budget):
         """Budget-aware coverage: next piece = the one covering the most still-uncovered relevance per token.
@@ -1000,10 +1066,10 @@ class SearchBenchmark:
         budget is full (a classic greedy method for this kind of goal).
 
         Returns:
-            set of int: Turn indexes inside the memory.
+            dict: {"inside": set of turn indexes inside the memory, "text": the memory text}.
         """
         if len(candidates) == 0:
-            return set()
+            return {"inside": set(), "text": ""}
 
         relevance = self._normalize_scores(candidates)
         candidate_turns = []
@@ -1017,6 +1083,7 @@ class SearchBenchmark:
         chosen_positions = []
         used_tokens = 0
         inside = set()
+        blocks = []
         while True:
             best_position = None
             best_ratio = None
@@ -1040,9 +1107,10 @@ class SearchBenchmark:
             current_coverage = numpy.maximum(current_coverage, similarity_matrix[:, best_position])
             piece = self.pieces[candidate_turns[best_position]]
             used_tokens = used_tokens + piece["tokens"]
+            blocks.append((candidate_turns[best_position], piece["text"]))
             for covered_turn in piece["covered"]:
                 inside.add(covered_turn)
-        return inside
+        return {"inside": inside, "text": self._join_blocks(blocks)}
 
     def _pack_focused(self, candidates, question_vector, budget):
         """Best first; the top pieces stay whole, later turns keep only their sentences closest to the question.
@@ -1051,10 +1119,11 @@ class SearchBenchmark:
         kept sentences are not the ones holding the answer (a generous count).
 
         Returns:
-            set of int: Turn indexes inside the memory.
+            dict: {"inside": set of turn indexes inside the memory, "text": the memory text}.
         """
         used_tokens = 0
         inside = set()
+        blocks = []
         whole_pieces = 0
         for turn_index, score in candidates:
             piece = self.pieces[turn_index]
@@ -1064,27 +1133,30 @@ class SearchBenchmark:
             if whole_pieces < config.ANYTIME_FOCUS_WHOLE_PIECES:
                 tokens = piece["tokens"]
                 covered = piece["covered"]
+                text = piece["text"]
             else:
                 tokens = self._focused_tokens(turn_index, question_vector)
                 covered = [turn_index]
+                text = self._focused_text(turn_index, question_vector)
 
             if used_tokens + tokens > budget:
                 continue
             used_tokens = used_tokens + tokens
             whole_pieces = whole_pieces + 1
+            blocks.append((turn_index, text))
             for covered_turn in covered:
                 inside.add(covered_turn)
-        return inside
+        return {"inside": inside, "text": self._join_blocks(blocks)}
 
-    def _focused_tokens(self, turn_index, question_vector):
-        """Tokens of a turn cut to its sentences closest to the question (plus a short date line).
+    def _focused_sentence_positions(self, turn_index, question_vector):
+        """The sentences a focused turn keeps: the closest to the question, within the margin of the best.
 
         Returns:
-            int: The tokens of the focused piece.
+            list of int: Sentence positions (best first). Empty if the turn has no sentences.
         """
         sentence_positions = self.sentences_by_turn.get(turn_index, [])
         if len(sentence_positions) == 0:
-            return self.pieces[turn_index]["tokens"]
+            return []
 
         scored = []
         for sentence_position in sentence_positions:
@@ -1092,14 +1164,309 @@ class SearchBenchmark:
         scored.sort(reverse=True)
 
         best_score = scored[0][0]
-        kept_characters = len("[01 January 2022]\n") + len(self.turns[turn_index]["speaker"]) + 2
-        kept = 0
+        kept_positions = []
         for score, sentence_position in scored:
-            if kept >= config.ANYTIME_FOCUS_MAX_SENTENCES or score < best_score - config.ANYTIME_FOCUS_MARGIN:
+            if len(kept_positions) >= config.ANYTIME_FOCUS_MAX_SENTENCES or score < best_score - config.ANYTIME_FOCUS_MARGIN:
                 break
+            kept_positions.append(sentence_position)
+        return kept_positions
+
+    def _focused_tokens(self, turn_index, question_vector):
+        """Tokens of a turn cut to its sentences closest to the question (plus a short date line).
+
+        Returns:
+            int: The tokens of the focused piece.
+        """
+        kept_positions = self._focused_sentence_positions(turn_index, question_vector)
+        if len(kept_positions) == 0:
+            return self.pieces[turn_index]["tokens"]
+
+        kept_characters = len("[01 January 2022]\n") + len(self.turns[turn_index]["speaker"]) + 2
+        for sentence_position in kept_positions:
             kept_characters = kept_characters + len(self.sentence_texts[sentence_position]) + 1
-            kept = kept + 1
         return max(1, kept_characters // 4)
+
+    def _focused_text(self, turn_index, question_vector):
+        """The text of a focused turn: its date line, then its kept sentences in their original order.
+
+        Returns:
+            str: For example "[9 November 2022]\nNate: I just got a third turtle."
+        """
+        kept_positions = self._focused_sentence_positions(turn_index, question_vector)
+        if len(kept_positions) == 0:
+            return self.pieces[turn_index]["text"]
+        return self._sentences_text(turn_index, kept_positions)
+
+    # ==================================================================
+    # PRIVATE FUNCTIONS: the two space-saving packers
+    # ==================================================================
+    def _pack_sentences(self, candidates, question_vector, budget):
+        """SPACE SAVER: the best piece whole, then single sentences from as many turns as possible.
+
+        Why: a whole turn often spends most of its tokens on chat ("Haha, that's
+        great!"). Keeping only each turn's best sentences lets evidence from many
+        more turns fit into the same budget, which multi-hop questions need.
+
+        Steps:
+            1. The top config.SEARCH_BENCHMARK_SENTENCE_PACK_WHOLE_PIECES pieces stay
+               whole (the best hit keeps its full context).
+            2. Every sentence of the other candidate turns gets a score:
+               turn weight x (the turn's search relevance, 0..1)
+               + (1 - turn weight) x (the sentence's meaning similarity to the question).
+               Very short turns ("Yes, I won it!") stay whole pieces, because one
+               sentence alone means nothing without the turn before it.
+            3. Sentences go in best first: at most
+               config.SEARCH_BENCHMARK_SENTENCE_PACK_MAX_PER_TURN per turn; a sentence
+               almost the same in meaning as one already kept is skipped; one that does
+               not fit is skipped and smaller ones still fill the gap.
+            4. The memory text is written in time order, one block per turn.
+
+        Note: a turn counts as "evidence inside" when any of its sentences is kept
+        (generous). The "answer inside" check shows whether the answer itself survived.
+
+        Returns:
+            dict: {"inside": set of turn indexes inside the memory, "text": the memory text}.
+        """
+        used_tokens = 0
+        inside = set()
+        blocks = []
+
+        # Step 1: the best pieces stay whole.
+        whole_pieces = 0
+        for turn_index, score in candidates:
+            if whole_pieces >= config.SEARCH_BENCHMARK_SENTENCE_PACK_WHOLE_PIECES:
+                break
+            piece = self.pieces[turn_index]
+            if self._adds_nothing(piece, inside):
+                continue
+            if used_tokens + piece["tokens"] > budget:
+                continue
+            used_tokens = used_tokens + piece["tokens"]
+            whole_pieces = whole_pieces + 1
+            blocks.append((turn_index, piece["text"]))
+            for covered_turn in piece["covered"]:
+                inside.add(covered_turn)
+
+        # Step 2: score the sentences of every other candidate turn.
+        sentence_items = self._score_candidate_sentences(candidates, question_vector, inside)
+
+        # Step 3: put sentences in, best first.
+        kept_by_turn = {}
+        kept_vectors = []
+        for item in sentence_items:
+            turn_index = item["turn_index"]
+
+            # A very short turn: its whole piece (with the turn before it).
+            if item["sentence_position"] is None:
+                piece = self.pieces[turn_index]
+                if self._adds_nothing(piece, inside):
+                    continue
+                if used_tokens + piece["tokens"] > budget:
+                    continue
+                used_tokens = used_tokens + piece["tokens"]
+                blocks.append((turn_index, piece["text"]))
+                for covered_turn in piece["covered"]:
+                    inside.add(covered_turn)
+                continue
+
+            # A turn already inside as a whole piece needs none of its sentences.
+            if turn_index in inside and turn_index not in kept_by_turn:
+                continue
+
+            # At most a few sentences per turn, so more turns get a place.
+            kept_positions = kept_by_turn.get(turn_index, [])
+            if len(kept_positions) >= config.SEARCH_BENCHMARK_SENTENCE_PACK_MAX_PER_TURN:
+                continue
+
+            # Skip a sentence that says (almost) the same as one already kept.
+            sentence_vector = self.sentence_vectors[item["sentence_position"]]
+            if self._repeats_a_kept_sentence(sentence_vector, kept_vectors):
+                continue
+
+            # Its cost: the sentence, plus the date and speaker line for a turn's first sentence.
+            cost = self._sentence_tokens(item["sentence_position"])
+            if len(kept_positions) == 0:
+                cost = cost + self._turn_header_tokens(turn_index)
+            if used_tokens + cost > budget:
+                continue
+
+            used_tokens = used_tokens + cost
+            kept_positions.append(item["sentence_position"])
+            kept_by_turn[turn_index] = kept_positions
+            kept_vectors.append(sentence_vector)
+            inside.add(turn_index)
+
+        # Step 4: one block per turn with kept sentences.
+        for turn_index in kept_by_turn:
+            blocks.append((turn_index, self._sentences_text(turn_index, kept_by_turn[turn_index])))
+
+        return {"inside": inside, "text": self._join_blocks(blocks)}
+
+    def _score_candidate_sentences(self, candidates, question_vector, inside):
+        """Score every sentence of the candidate turns that are not inside yet (for sentence_pack).
+
+        Returns:
+            list of dict: {"score", "turn_index", "sentence_position"}, best first.
+                sentence_position is None for a very short turn (packed as a whole piece).
+        """
+        if len(candidates) == 0:
+            return []
+
+        relevance = self._normalize_scores(candidates)
+        turn_weight = config.SEARCH_BENCHMARK_SENTENCE_PACK_TURN_WEIGHT
+        items = []
+        for candidate_position in range(len(candidates)):
+            turn_index = candidates[candidate_position][0]
+            if turn_index in inside:
+                continue
+            turn_relevance = relevance[candidate_position]
+
+            # A very short turn (or one without sentences) is kept whole.
+            sentence_positions = self.sentences_by_turn.get(turn_index, [])
+            number_of_words = len(self.turns[turn_index]["text"].split())
+            if number_of_words < config.ANYTIME_SHORT_TURN_WORDS or len(sentence_positions) == 0:
+                items.append({"score": turn_relevance, "turn_index": turn_index, "sentence_position": None})
+                continue
+
+            # Every sentence: the turn's relevance mixed with the sentence's own closeness.
+            for sentence_position in sentence_positions:
+                similarity = float(self.sentence_vectors[sentence_position] @ question_vector)
+                score = turn_weight * turn_relevance + (1 - turn_weight) * similarity
+                items.append({"score": score, "turn_index": turn_index, "sentence_position": sentence_position})
+
+        items.sort(key=self._item_score, reverse=True)
+        return items
+
+    def _item_score(self, item):
+        """The sort key of a scored sentence item (its score)."""
+        return item["score"]
+
+    def _repeats_a_kept_sentence(self, sentence_vector, kept_vectors):
+        """True if the sentence is almost the same in meaning as one already kept."""
+        for kept_vector in kept_vectors:
+            similarity = float(sentence_vector @ kept_vector)
+            if similarity >= config.SEARCH_BENCHMARK_SENTENCE_PACK_REPEAT_SIMILARITY:
+                return True
+        return False
+
+    def _sentence_tokens(self, sentence_position):
+        """Rough tokens of one sentence (about 4 characters per token, as everywhere else)."""
+        return max(1, (len(self.sentence_texts[sentence_position]) + 1) // 4)
+
+    def _turn_header_tokens(self, turn_index):
+        """Rough tokens of a turn's date line and "Speaker: " in front of its sentences."""
+        header_characters = len(self._date_line(turn_index)) + 1 + len(self.turns[turn_index]["speaker"]) + 2
+        return max(1, header_characters // 4)
+
+    def _pack_notes(self, candidates, question_vector, budget):
+        """SPACE SAVER: the top pieces whole, then each other turn as its short dated note.
+
+        Why: a note ("On 9 November 2022: Nate got a third turtle.") is a fraction
+        of a turn's length, so many more turns fit. The risk: notes can drop
+        details, which the "answer inside" check shows.
+
+        Steps:
+            1. The top config.SEARCH_BENCHMARK_NOTE_PACK_WHOLE_PIECES pieces stay whole.
+            2. Every later turn is replaced by its note closest to the question
+               (a turn without notes keeps its whole piece).
+            3. A piece or note that does not fit is skipped; smaller ones fill the gap.
+
+        Returns:
+            dict: {"inside": set of turn indexes inside the memory, "text": the memory text}.
+        """
+        used_tokens = 0
+        inside = set()
+        blocks = []
+        whole_pieces = 0
+        token_counter = self.parts[0]["search"]
+
+        for turn_index, score in candidates:
+            piece = self.pieces[turn_index]
+            if self._adds_nothing(piece, inside):
+                continue
+
+            # Step 1 or 2: the whole piece, or the turn's best note.
+            best_note_position = self._best_note_of_turn(turn_index, question_vector)
+            if whole_pieces < config.SEARCH_BENCHMARK_NOTE_PACK_WHOLE_PIECES or best_note_position is None:
+                text = piece["text"]
+                tokens = piece["tokens"]
+                covered = piece["covered"]
+                is_whole = True
+            else:
+                text = self.note_texts[best_note_position]
+                tokens = token_counter.count_memory_tokens(text)
+                covered = [turn_index]
+                is_whole = False
+
+            # Step 3: skip what does not fit.
+            if used_tokens + tokens > budget:
+                continue
+            used_tokens = used_tokens + tokens
+            if is_whole:
+                whole_pieces = whole_pieces + 1
+            blocks.append((turn_index, text))
+            for covered_turn in covered:
+                inside.add(covered_turn)
+
+        return {"inside": inside, "text": self._join_blocks(blocks)}
+
+    def _best_note_of_turn(self, turn_index, question_vector):
+        """The position of the turn's note closest in meaning to the question, or None if it has no notes."""
+        note_positions = self.notes_by_turn.get(turn_index, [])
+        best_position = None
+        best_similarity = None
+        for note_position in note_positions:
+            similarity = float(self.note_vectors[note_position] @ question_vector)
+            if best_similarity is None or similarity > best_similarity:
+                best_similarity = similarity
+                best_position = note_position
+        return best_position
+
+    # ==================================================================
+    # PRIVATE FUNCTIONS: memory text
+    # ==================================================================
+    def _date_line(self, turn_index):
+        """The turn's date line as its memory piece starts ("[9 November 2022]"), or "" if none."""
+        first_line = self.pieces[turn_index]["text"].split("\n")[0]
+        if first_line.startswith("["):
+            return first_line
+        return ""
+
+    def _sentences_text(self, turn_index, sentence_positions):
+        """A turn written with only some of its sentences, in their original order, under its date.
+
+        Returns:
+            str: For example "[9 November 2022]\nNate: I just got a third turtle. ..."
+        """
+        ordered_positions = sorted(sentence_positions)
+        sentences = []
+        for sentence_position in ordered_positions:
+            sentences.append(self.sentence_texts[sentence_position])
+        turn_line = f"{self.turns[turn_index]['speaker']}: {' '.join(sentences)}"
+
+        date_line = self._date_line(turn_index)
+        if date_line == "":
+            return turn_line
+        return date_line + "\n" + turn_line
+
+    def _join_blocks(self, blocks):
+        """Put memory blocks in time order and join them into one memory text.
+
+        Args:
+            blocks (list of tuple): (turn index, text).
+
+        Returns:
+            str: The memory text.
+        """
+        ordered_blocks = sorted(blocks, key=self._block_turn)
+        texts = []
+        for turn_index, text in ordered_blocks:
+            texts.append(text)
+        return "\n\n".join(texts)
+
+    def _block_turn(self, block):
+        """The sort key of a memory block (its turn index = its place in time)."""
+        return block[0]
 
     def _adds_nothing(self, piece, inside):
         """True if every turn of the piece is already inside the memory."""
@@ -1143,18 +1510,33 @@ class SearchBenchmark:
             "multi_hop_questions": 0,
             "multi_hop_any_hits": 0,
             "multi_hop_all_hits": 0,
+            "answer_questions": {},
+            "answer_hits": {},
+            "multi_hop_answer_questions": 0,
+            "multi_hop_answer_hits": 0,
             "hits_by_question": {},
         }
         for budget in budgets:
             line["any_hits"][budget] = 0
             line["all_hits"][budget] = 0
+            line["answer_questions"][budget] = 0
+            line["answer_hits"][budget] = 0
         for group_name in AGE_GROUP_NAMES:
             line["group_questions"][group_name] = 0
             line["group_any_hits"][group_name] = 0
         return line
 
-    def _count_question(self, line, question, budget, inside):
-        """Add one question's result at one budget to a line."""
+    def _count_question(self, line, question, budget, inside, memory_text):
+        """Add one question's result at one budget to a line.
+
+        Args:
+            line (dict): The counters of one (method, packer) line.
+            question (dict): One of self.questions.
+            budget (int): The token budget used.
+            inside (set of int): Turn indexes inside the memory.
+            memory_text (str): The memory text (for the "answer inside" check).
+        """
+        # Evidence turns inside the memory (any / all).
         any_inside = False
         all_inside = True
         for evidence_turn in question["evidence"]:
@@ -1168,9 +1550,21 @@ class SearchBenchmark:
         if all_inside:
             line["all_hits"][budget] += 1
 
+        # The answer's words inside the memory text (None = the answer has no real words).
+        answer_inside = self._answer_is_inside(question, memory_text)
+        if answer_inside is not None:
+            line["answer_questions"][budget] += 1
+            if answer_inside:
+                line["answer_hits"][budget] += 1
+
         main_budget = self._main_budget(list(line["any_hits"].keys()))
         if budget != main_budget:
             return
+
+        if question["question_type"] == "multi_hop" and answer_inside is not None:
+            line["multi_hop_answer_questions"] += 1
+            if answer_inside:
+                line["multi_hop_answer_hits"] += 1
 
         line["questions"] += 1
         line["group_questions"][question["age_group"]] += 1
@@ -1182,15 +1576,18 @@ class SearchBenchmark:
                 line["multi_hop_any_hits"] += 1
             if all_inside:
                 line["multi_hop_all_hits"] += 1
-        line["hits_by_question"][question["question_id"]] = {"any": any_inside, "all": all_inside}
+        line["hits_by_question"][question["question_id"]] = {"any": any_inside, "all": all_inside, "answer": answer_inside}
 
     def _finish_line(self, line, budgets):
         """Turn a line's counts into percentages, the age gap and the multi-hop rates."""
         line["any"] = {}
         line["all"] = {}
+        line["answer"] = {}
         for budget in budgets:
             line["any"][budget] = self._percent(line["any_hits"][budget], line["questions"])
             line["all"][budget] = self._percent(line["all_hits"][budget], line["questions"])
+            line["answer"][budget] = self._percent(line["answer_hits"][budget], line["answer_questions"][budget])
+        line["multi_hop_answer"] = self._percent(line["multi_hop_answer_hits"], line["multi_hop_answer_questions"])
 
         line["age_groups"] = {}
         for group_name in AGE_GROUP_NAMES:
@@ -1202,6 +1599,66 @@ class SearchBenchmark:
 
         line["multi_hop_any"] = self._percent(line["multi_hop_any_hits"], line["multi_hop_questions"])
         line["multi_hop_all"] = self._percent(line["multi_hop_all_hits"], line["multi_hop_questions"])
+
+    def _answer_words(self, answer_text):
+        """The real words of an answer, cleaned the same way as the memory words.
+
+        Args:
+            answer_text (str): For example "Adopted a dog named Max".
+
+        Returns:
+            list of str: For example ["adopted", "dog", "named", "max"]. Empty when
+                the answer has only small words (for example "Yes").
+        """
+        answer_words = []
+        for word in self._clean_answer_words(answer_text):
+            if word in ANSWER_SMALL_WORDS:
+                continue
+            if word not in answer_words:
+                answer_words.append(word)
+        return answer_words
+
+    def _clean_answer_words(self, text):
+        """Lower-case words and numbers of a text, with a plural "s" removed ("dogs" -> "dog").
+
+        Returns:
+            list of str: The cleaned words, in order.
+        """
+        # Step 1: everything that is not a letter or digit becomes a space.
+        characters = []
+        for character in text.lower():
+            if character.isalnum():
+                characters.append(character)
+            else:
+                characters.append(" ")
+
+        # Step 2: split into words and remove a plural "s" (but keep "class", "is").
+        cleaned_words = []
+        for word in "".join(characters).split():
+            if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+                word = word[:-1]
+            cleaned_words.append(word)
+        return cleaned_words
+
+    def _answer_is_inside(self, question, memory_text):
+        """True if enough of the answer's words appear in the memory text.
+
+        "Enough" = at least config.SEARCH_BENCHMARK_ANSWER_WORD_SHARE of them (1.0 = all).
+
+        Returns:
+            bool or None: None when the answer has no real words (the question is left out).
+        """
+        answer_words = question["answer_words"]
+        if len(answer_words) == 0:
+            return None
+
+        memory_words = set(self._clean_answer_words(memory_text))
+        found = 0
+        for answer_word in answer_words:
+            if answer_word in memory_words:
+                found = found + 1
+        share = found / len(answer_words)
+        return share >= config.SEARCH_BENCHMARK_ANSWER_WORD_SHARE
 
     def _leaderboard_order(self, results, main_budget):
         """Line names, best first, by (any + all evidence inside at the main budget) / 2."""

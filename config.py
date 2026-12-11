@@ -634,6 +634,24 @@ SEARCH_BENCHMARK_PAGERANK_STEPS = 30
 # Variety packer (Maximal Marginal Relevance): 1.0 = relevance only, 0.0 = difference only.
 SEARCH_BENCHMARK_VARIETY_BALANCE = 0.7
 
+# Space savers: fit MORE evidence into the same budget (multi-hop questions need
+# evidence from several turns, but whole turns fill 300 tokens after about 6 pieces).
+# sentence_pack: the best pieces kept whole, then single sentences from many turns.
+SEARCH_BENCHMARK_SENTENCE_PACK_WHOLE_PIECES = 1
+# Most sentences kept from one turn (fewer = more turns get a place).
+SEARCH_BENCHMARK_SENTENCE_PACK_MAX_PER_TURN = 2
+# A sentence's score = this x its turn's search relevance (0..1)
+#                     + (1 - this) x the sentence's meaning similarity to the question.
+SEARCH_BENCHMARK_SENTENCE_PACK_TURN_WEIGHT = 0.5
+# A sentence at least this similar in meaning to one already kept is a repeat and is skipped.
+SEARCH_BENCHMARK_SENTENCE_PACK_REPEAT_SIMILARITY = 0.92
+# note_pack: the best pieces kept whole, then every other turn as its short dated note.
+SEARCH_BENCHMARK_NOTE_PACK_WHOLE_PIECES = 3
+
+# "Answer inside" check: the share of the answer's words that must appear in the
+# memory text (1.0 = every word; small words such as "the" are ignored).
+SEARCH_BENCHMARK_ANSWER_WORD_SHARE = 1.0
+
 # Rows printed in each leaderboard (plain meaning search and the old graph are always shown).
 SEARCH_BENCHMARK_ROWS_SHOWN = 20
 
