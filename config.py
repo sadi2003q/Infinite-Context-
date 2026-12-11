@@ -648,6 +648,16 @@ SEARCH_BENCHMARK_SENTENCE_PACK_REPEAT_SIMILARITY = 0.92
 # note_pack: the best pieces kept whole, then every other turn as its short dated note.
 SEARCH_BENCHMARK_NOTE_PACK_WHOLE_PIECES = 3
 
+# Two-step search (method all+second_step): search, then search again from the
+# notes of the top hits, to find the second piece of a multi-hop answer.
+# How many top turns start a follow-up search.
+SEARCH_BENCHMARK_SECOND_STEP_SEEDS = 3
+# Follow-up question = this x the question + (1 - this) x the found turn's note.
+SEARCH_BENCHMARK_SECOND_STEP_QUESTION_SHARE = 0.5
+# Weight of each follow-up list when merged with the first list (weight 1).
+# Higher = the follow-up finds count more (more new turns, but also more noise).
+SEARCH_BENCHMARK_SECOND_STEP_WEIGHT = 1.0
+
 # "Answer inside" check: the share of the answer's words that must appear in the
 # memory text (1.0 = every word; small words such as "the" are ignored).
 SEARCH_BENCHMARK_ANSWER_WORD_SHARE = 1.0

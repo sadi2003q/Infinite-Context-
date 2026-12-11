@@ -37,6 +37,11 @@ Searches (how turns are ranked):
     all+note_graph           all, combined with note_graph_pagerank
     all+sentence_graph       all, combined with sentence_graph_pagerank
     all+time_neighbours      all, plus the turns next to its top hits (GAAMA style)
+    all+second_step          Two-step search (a "hop" without a graph): search with
+                             all, then search AGAIN from the notes of its top hits
+                             (question + what was found), and merge the lists.
+                             Aimed at multi-hop questions, whose second piece of
+                             evidence often shares little meaning with the question.
 
 Packers (how the ranked turns are put into the budget):
     rank       best first; a piece that does not fit is skipped, smaller ones still fill the gap
@@ -80,6 +85,14 @@ How to run (from the project folder, memory-harness environment on):
         --conversation-indexes 0 1 \\
         --methods all \\
         --packers rank focused sentence_pack note_pack \\
+        --budgets 150 300 600
+
+    Two-step search (one search against two, with the best packers):
+
+    python -m graph.search_benchmark \\
+        --conversation-indexes 0 1 \\
+        --methods all all+second_step \\
+        --packers focused note_pack \\
         --budgets 150 300 600
 
 Output: a leaderboard per history, a length table, and every number saved in
@@ -128,6 +141,7 @@ METHOD_DESCRIPTIONS = {
     "all+note_graph": "all + weighted note graph",
     "all+sentence_graph": "all + sentence graph",
     "all+time_neighbours": "all + turns next to its top hits (GAAMA style)",
+    "all+second_step": "Two-step search: all, then search again from the notes of its top hits",
 }
 METHOD_CHOICES = list(METHOD_DESCRIPTIONS.keys())
 
@@ -294,6 +308,8 @@ class SearchBenchmark:
             return self._combine([self.rank_turns("all", question), self.rank_turns("sentence_graph_pagerank", question)], [1.0, 1.0])
         if method == "all+time_neighbours":
             return self._add_time_neighbours(self.rank_turns("all", question))
+        if method == "all+second_step":
+            return self._rank_with_second_step(question)
 
         raise ValueError(f"Unknown method {method!r}; choose from {METHOD_CHOICES}")
 
@@ -983,6 +999,93 @@ class SearchBenchmark:
             result.append((turn_index, scores[turn_index]))
         result.sort(key=self._best_first_key)
         return result
+
+    def _rank_with_second_step(self, question):
+        """Two-step search: search once, then search again from what the first search found.
+
+        Why: a multi-hop question ("What did Nate buy for the pet he adopted?")
+        often finds the first piece ("Nate adopted a dog named Max") but not the
+        second ("I bought Max a new bed"), because the second piece shares little
+        meaning with the question. Searching again with "question + first piece"
+        finds it. This is the "hop" of a knowledge graph, done by search.
+
+        Steps:
+            1. First search: the "all" search with the question.
+            2. For each of the top config.SEARCH_BENCHMARK_SECOND_STEP_SEEDS turns,
+               make a follow-up question: the question mixed with that turn's note
+               closest to the question (meaning vector and words), then search again.
+            3. Merge the first list and every follow-up list (weighted reciprocal
+               rank fusion). Each follow-up list has weight
+               config.SEARCH_BENCHMARK_SECOND_STEP_WEIGHT; the first list has weight 1.
+
+        Args:
+            question (dict): One of self.questions.
+
+        Returns:
+            list of tuple: (turn index, score), best first.
+
+        Example:
+            ranking = benchmark.rank_turns("all+second_step", benchmark.questions[0])
+        """
+        # Step 1: the first search.
+        first_ranking = self.rank_turns("all", question)
+
+        # Step 2: one follow-up search per top turn.
+        follow_up_rankings = []
+        for turn_index, score in first_ranking:
+            if len(follow_up_rankings) >= config.SEARCH_BENCHMARK_SECOND_STEP_SEEDS:
+                break
+            follow_up_question = self._make_follow_up_question(question, turn_index)
+            follow_up_rankings.append(self.rank_turns("all", follow_up_question))
+
+        if len(follow_up_rankings) == 0:
+            return first_ranking
+
+        # Step 3: merge everything into one ranking.
+        rankings = [first_ranking]
+        weights = [1.0]
+        for follow_up_ranking in follow_up_rankings:
+            rankings.append(follow_up_ranking)
+            weights.append(config.SEARCH_BENCHMARK_SECOND_STEP_WEIGHT)
+        return self._combine(rankings, weights)
+
+    def _make_follow_up_question(self, question, seed_turn):
+        """A follow-up question: the question mixed with what one found turn says.
+
+        The meaning vector = share x question vector + (1 - share) x the vector of
+        the turn's note closest to the question (or of the turn itself if it has no
+        notes), scaled back to length 1. The words = the question's words plus the
+        note's words (so the keyword search can follow names the note mentions).
+        The share is config.SEARCH_BENCHMARK_SECOND_STEP_QUESTION_SHARE.
+
+        Args:
+            question (dict): One of self.questions.
+            seed_turn (int): A turn found by the first search.
+
+        Returns:
+            dict: {"vector", "text"}, enough for rank_turns("all", ...).
+        """
+        # What the found turn says: its best note, or the turn itself.
+        note_position = self._best_note_of_turn(seed_turn, question["vector"])
+        if note_position is None:
+            seed_vector = self.turn_vectors[seed_turn]
+            seed_text = self.turns[seed_turn]["text"]
+        else:
+            seed_vector = self.note_vectors[note_position]
+            seed_text = self.note_texts[note_position]
+
+        # Mix the two meaning vectors and scale back to length 1.
+        share = config.SEARCH_BENCHMARK_SECOND_STEP_QUESTION_SHARE
+        mixed_vector = share * question["vector"] + (1 - share) * seed_vector
+        vector_length = float(numpy.linalg.norm(mixed_vector))
+        if vector_length > 0:
+            mixed_vector = mixed_vector / vector_length
+
+        follow_up_question = {
+            "vector": mixed_vector,
+            "text": question["text"] + " " + seed_text,
+        }
+        return follow_up_question
 
     # ==================================================================
     # PRIVATE FUNCTIONS: packing
@@ -1818,6 +1921,15 @@ def parse_arguments():
                         help="Which packers to compare. (default: all of them)")
     parser.add_argument("--budgets", type=int, nargs="+", default=config.SEARCH_BENCHMARK_BUDGETS,
                         help=f"Memory token budgets. (default: {config.SEARCH_BENCHMARK_BUDGETS})")
+    parser.add_argument("--second-step-seeds", type=int, default=config.SEARCH_BENCHMARK_SECOND_STEP_SEEDS,
+                        help=f"all+second_step: how many top turns start a follow-up search. "
+                             f"(default: {config.SEARCH_BENCHMARK_SECOND_STEP_SEEDS})")
+    parser.add_argument("--second-step-question-share", type=float, default=config.SEARCH_BENCHMARK_SECOND_STEP_QUESTION_SHARE,
+                        help=f"all+second_step: share of the question in a follow-up question (the rest is the found note). "
+                             f"(default: {config.SEARCH_BENCHMARK_SECOND_STEP_QUESTION_SHARE})")
+    parser.add_argument("--second-step-weight", type=float, default=config.SEARCH_BENCHMARK_SECOND_STEP_WEIGHT,
+                        help=f"all+second_step: weight of each follow-up list next to the first list (weight 1). "
+                             f"(default: {config.SEARCH_BENCHMARK_SECOND_STEP_WEIGHT})")
     parser.add_argument("--skip-joined", action="store_true", help="Do not run the joined history (length test).")
     parser.add_argument("--verbose", action="store_true", help="Print more detail.")
     return parser.parse_args()
@@ -1827,6 +1939,17 @@ def main():
     """Load the conversations, run every search on each alone and joined, print and save the leaderboards."""
     arguments = parse_arguments()
     config.EMBEDDING_MODEL_NAME = config.ANYTIME_EMBEDDING_MODEL_NAME
+
+    # Terminal options override the two-step search defaults from config.py.
+    config.SEARCH_BENCHMARK_SECOND_STEP_SEEDS = arguments.second_step_seeds
+    config.SEARCH_BENCHMARK_SECOND_STEP_QUESTION_SHARE = arguments.second_step_question_share
+    config.SEARCH_BENCHMARK_SECOND_STEP_WEIGHT = arguments.second_step_weight
+    if "all+second_step" in arguments.methods:
+        print(
+            f"Two-step search: {config.SEARCH_BENCHMARK_SECOND_STEP_SEEDS} follow-up searches, "
+            f"question share {config.SEARCH_BENCHMARK_SECOND_STEP_QUESTION_SHARE}, "
+            f"follow-up weight {config.SEARCH_BENCHMARK_SECOND_STEP_WEIGHT}"
+        )
 
     # Step 1: load the parts (no model: every vector comes from the cache).
     parts = []
