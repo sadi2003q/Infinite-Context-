@@ -1,5 +1,5 @@
 # ------------------------------------------------------------------
-# Conda environment for the triplet graph RAG harness
+# Conda environment for the graph RAG harness
 #
 # Create it (first time):     conda env create -f environment.yml
 # Update it (new library):    conda env update -f environment.yml --prune
@@ -23,8 +23,12 @@ dependencies:
       - tqdm>=4.66
       # Downloads the benchmark files.
       - requests>=2.31
-      # The knowledge graph.
+      # The knowledge graph, and drawing it.
       - networkx>=3.2
+      - matplotlib>=3.8
+      # LangChain structured output (the triplet maker), with Groq models.
+      - langchain-groq>=1.0
+      - pydantic>=2.0
       # Number arrays (meaning vectors and similarities).
       - numpy>=1.26
       # The embedding model (meaning search); also installs PyTorch.

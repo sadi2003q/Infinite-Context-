@@ -40,7 +40,8 @@ How an experiment script uses it:
         save_progress()          # the experiment's own function
         print(error)
 
-To check the connection, run:  python -m harness.check_groq_models
+For an answer in a fixed format (LangChain structured output, used by the
+triplet maker), use groq_client.ask_with_format(...): same key switching.
 """
 
 import os
@@ -985,6 +986,121 @@ class GroqClient:
             max_output_tokens=config.HELPER_MODEL_MAX_OUTPUT_TOKENS,
             extra_settings=config.HELPER_MODEL_EXTRA_SETTINGS,
         )
+
+    # -------------------------------------------------- LangChain structured output
+    def ask_with_format(self, prompt_text, output_format, model_name, role, temperature,
+                        extra_settings, output_method):
+        """Ask a model for an answer in a fixed format, with LangChain's structured output.
+
+        This is the notebook's llm.with_structured_output(TripletList), but every
+        call uses the current key and the same key switching as ask():
+        daily limit -> next key, per-minute limit -> another free key, network
+        error -> wait and retry.
+
+        Args:
+            prompt_text (str): The full prompt.
+            output_format (type): A pydantic class describing the answer, for example
+                TripletList (see graphrag/triplet_maker.py).
+            model_name (str): The Groq model name.
+            role (str): Name for the usage counters, for example "triplets".
+            temperature (float): Randomness, 0 to 2. 0.0 is the least random.
+            extra_settings (dict): Extra ChatGroq settings, for example
+                {"reasoning_effort": "low"}. Use {} for none.
+            output_method (str): "function_calling", "json_schema" or "json_mode".
+
+        Returns:
+            pydantic object or None: The answer in the given format, or None when the
+                model's reply did not fit the format (counted, the run goes on).
+
+        Raises:
+            AllKeysUsedUpError: If every key is used up for this model.
+            RequestTooLargeError: If the request is too big for the model (error 413).
+
+        Example:
+            result = groq_client.ask_with_format("Extract facts from ...", TripletList,
+                                                 "openai/gpt-oss-20b", "triplets", 0.0, {}, "function_calling")
+            result.triplet_list  ->  [Triplet(subject="Karim", relation="allergic to", object="peanuts")]
+        """
+        from langchain_groq import ChatGroq
+
+        start_time = time.time()
+        waits_on_this_key = 0
+        network_error_count = 0
+
+        # Keep trying until there is an answer or a stop condition is reached.
+        while True:
+            # Use a key that is not cooling down.
+            self.get_current_key_position(model_name)
+            self.make_sure_current_key_is_ready(model_name)
+            key_position = self.current_key_position_per_model[model_name]
+
+            # The notebook's two lines, with the current key:
+            #   llm = ChatGoogleGenerativeAI(...)  ->  ChatGroq(...)
+            #   extractor = llm.with_structured_output(TripletList)
+            # max_retries=0: limits are handled here (key switching), not inside LangChain.
+            chat_model = ChatGroq(
+                model=model_name,
+                api_key=self.api_keys[key_position],
+                temperature=temperature,
+                max_retries=0,
+                timeout=config.REQUEST_TIMEOUT_SECONDS,
+                **extra_settings,
+            )
+            formatted_model = chat_model.with_structured_output(output_format, method=output_method, include_raw=True)
+
+            try:
+                result = formatted_model.invoke(prompt_text)
+
+            # Limit reached (daily or per-minute).
+            except groq.RateLimitError as error:
+                waits_on_this_key = self.handle_limit_error(
+                    model_name, str(error), read_retry_after_header(error), waits_on_this_key
+                )
+                continue
+
+            # The key itself does not work.
+            except (groq.AuthenticationError, groq.PermissionDeniedError):
+                self.mark_key_used_up_and_switch(model_name, "was refused (invalid key?)")
+                waits_on_this_key = 0
+                continue
+
+            # A short network or server problem: wait and retry.
+            except (groq.APIConnectionError, groq.InternalServerError) as error:
+                network_error_count = network_error_count + 1
+                if network_error_count > config.MAX_NETWORK_ERROR_RETRIES:
+                    raise
+                wait_seconds = config.NETWORK_ERROR_FIRST_WAIT_SECONDS * (2 ** (network_error_count - 1))
+                self.wait(wait_seconds, f"network or server error ({type(error).__name__})")
+                continue
+
+            # Any other Groq error.
+            except groq.APIStatusError as error:
+                if error.status_code == 413:
+                    groq_text = str(error).replace("\n", " ")[:GROQ_ERROR_TEXT_MAX_CHARACTERS]
+                    raise RequestTooLargeError(
+                        f"The request is too large for {model_name}. Groq said: {groq_text}"
+                    ) from error
+                # 400 here usually means the model's reply did not fit the format
+                # (for example "tool_use_failed"). Count it and go on with no answer.
+                if error.status_code == 400:
+                    self.record_usage(role, 0, 0, time.time() - start_time)
+                    return None
+                raise
+
+            # Success: this key's run of per-minute limits is over.
+            self.per_minute_hits_per_model[model_name][key_position] = 0
+
+            # Count the tokens (LangChain keeps them on the raw reply).
+            usage = result["raw"].usage_metadata or {}
+            self.record_usage(
+                role,
+                usage.get("input_tokens", 0),
+                usage.get("output_tokens", 0),
+                time.time() - start_time,
+            )
+
+            # result["parsed"] is None when the reply could not be read in the format.
+            return result["parsed"]
 
     # -------------------------------------------------- listing models
     def list_available_models(self):

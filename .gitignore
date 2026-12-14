@@ -6,10 +6,10 @@ __pycache__/
 *.pyc
 
 # Downloaded benchmark files and converted splits (large; remade by the data scripts).
-# The small data/*_split_ids.json files ARE committed, so every machine uses the same split.
-data/raw_*
-data/*.jsonl
-data/*.part
+# The small data/<benchmark>/*_split_ids.json files ARE committed, so every machine uses the same split.
+data/**/raw_*
+data/**/*.jsonl
+data/**/*.part
 
 # Results, logs and the triplet cache (made by the runs).
 results/

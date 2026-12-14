@@ -1,8 +1,8 @@
 """
 Downloads one file from the internet into data/, with a progress bar.
 
-Used by data/load_dmr.py and data/load_longmemeval.py. You do not run this file
-by itself.
+Used by data/dmr/dmr.py and data/longmemeval/longmemeval.py. You do not run
+this file by itself.
 
 The file is first saved as "<name>.part" and renamed only when the download
 finishes, so a stopped download never looks like a finished file.

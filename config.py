@@ -1,19 +1,14 @@
 """
-Default settings for the triplet graph RAG harness, all in one place.
+Default settings for the graph RAG harness, all in one place.
 
 Every script reads its default values from this file. Terminal arguments
 (argparse) override them, for example:
 
-    python -m experiments.step1_triplet_rag --benchmark dmr --radius 1
+    python -m graphrag.run --benchmark dmr --radius 2
 
 To print all current settings, run:
 
     python config.py
-
-How this branch grows: one step at a time. When a run shows a gap (for example
-"the search missed the evidence"), only the part responsible is changed, the
-change is measured against the last result, and a new setting is added here
-only when a step needs it.
 """
 
 from pathlib import Path
@@ -121,7 +116,8 @@ DMR_DOWNLOAD_URL = (
     "https://huggingface.co/datasets/MemGPT/MSC-Self-Instruct"
     "/resolve/main/msc_self_instruct.jsonl"
 )
-DMR_RAW_FILE = DATA_FOLDER / "raw_dmr_msc_self_instruct.jsonl"
+DMR_FOLDER = DATA_FOLDER / "dmr"
+DMR_RAW_FILE = DMR_FOLDER / "raw_dmr_msc_self_instruct.jsonl"
 
 # How many of the 500 DMR chats go to the development split (the rest = test).
 DMR_DEV_CONVERSATION_COUNT = 100
@@ -132,80 +128,47 @@ LONGMEMEVAL_S_DOWNLOAD_URL = (
     "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned"
     "/resolve/main/longmemeval_s_cleaned.json"
 )
-LONGMEMEVAL_S_RAW_FILE = DATA_FOLDER / "raw_longmemeval_s_cleaned.json"
+LONGMEMEVAL_FOLDER = DATA_FOLDER / "longmemeval"
+LONGMEMEVAL_S_RAW_FILE = LONGMEMEVAL_FOLDER / "raw_longmemeval_s_cleaned.json"
 
 # Share of each LongMemEval question type that goes to development (used only
-# when data/longmemeval_s_split_ids.json is missing; that file keeps the same
-# split as the main project).
+# when data/longmemeval/longmemeval_s_split_ids.json is missing; that file keeps
+# the same split as the main project).
 LONGMEMEVAL_DEV_SHARE = 0.3
 
 
 # ------------------------------------------------------------------
-# Step 1: triplet extraction (memory/triplet_extractor.py)
+# Graph RAG (graphrag/), the same settings as the notebook G_rag_DMR.ipynb
 # ------------------------------------------------------------------
-# A triplet is one fact in three parts: (subject, relation, object),
-# for example ("karim", "allergic to", "peanuts").
+# Triplet maker (graphrag/triplet_maker.py): which model extracts the triplets,
+# "helper" (HELPER_MODEL_NAME) or "main" (MAIN_MODEL_NAME).
+TRIPLET_MODEL = "helper"
 
-# Which model extracts: "helper" (HELPER_MODEL_NAME) or "main" (MAIN_MODEL_NAME).
-TRIPLET_EXTRACTION_MODEL = "helper"
+# How LangChain asks for the structured output: "function_calling" (default),
+# "json_schema" or "json_mode".
+TRIPLET_OUTPUT_METHOD = "function_calling"
 
-# Lines are sent in groups: one model call per group, never crossing a session,
-# at most this many characters (about 1,500 tokens).
-TRIPLET_GROUP_MAX_CHARACTERS = 6000
+# The previous lines shown with each line, only to understand "he", "she", "it"
+# (the notebook: conversation[max(0, i-3):i]).
+TRIPLET_PREVIOUS_LINES = 3
 
-# A very long line (for example a long assistant answer) is cut to this many
-# characters for extraction only. The answer model still reads the full line.
-TRIPLET_LINE_MAX_CHARACTERS = 2000
+# Saved triplets, one file per conversation, so a rerun makes no extraction calls.
+TRIPLETS_FOLDER = RESULTS_FOLDER / "triplets"
 
-# How many lines before a group are shown, only to understand "he", "she", "it".
-TRIPLET_CONTEXT_LINES_BEFORE = 3
+# Embedding (graphrag/embedding.py): the notebook's model.
+EMBEDDING_MODEL_NAME = "all-MiniLM-L6-v2"
 
-# Change this number when the extraction prompt changes, so triplets made with
-# the old prompt are not reused from the cache.
-TRIPLET_PROMPT_VERSION = 1
+# Graph search (graphrag/graph_search.py), the notebook's parameters:
+# k = start facts in search_fact, radius and max_fact in expend.
+GRAPH_RAG_K = 5
+GRAPH_RAG_RADIUS = 1
+GRAPH_RAG_MAX_FACT = 200
 
+# Plain RAG (graphrag/llm_call.py): k closest chat lines.
+PLAIN_RAG_K = 4
 
-# ------------------------------------------------------------------
-# Step 1: meaning search (memory/embedder.py)
-# ------------------------------------------------------------------
-# The embedding model turns a text into numbers so that texts with similar
-# MEANING get similar numbers. Runs on this computer (no Groq calls).
-EMBEDDING_MODEL_NAME = "BAAI/bge-base-en-v1.5"
-EMBEDDING_BATCH_SIZE = 64
-
-
-# ------------------------------------------------------------------
-# Step 1: graph search (memory/triplet_graph.py), the same parameters as the notebook
-# ------------------------------------------------------------------
-# k: how many triplets closest to the question (by meaning) start the search.
-GRAPH_START_TRIPLETS = 5
-
-# radius: how many graph steps to walk from the start triplets' nodes.
-# Every link of a reached node is added (the "region" around the start triplets).
-GRAPH_RADIUS = 1
-
-# max_fact: if the region has more triplets than this, only the ones closest
-# to the question are kept.
-GRAPH_MAX_TRIPLETS = 200
-
-
-# ------------------------------------------------------------------
-# Step 1: plain search (memory/plain_search.py), the same as the notebook
-# ------------------------------------------------------------------
-# k: how many chat lines closest to the question go into the context.
-PLAIN_SEARCH_LINES = 4
-
-
-# ------------------------------------------------------------------
-# Step 1: context text (memory/memory_text.py)
-# ------------------------------------------------------------------
-# A chat line put into the context is cut to this many characters
-# (long LongMemEval assistant answers would otherwise fill the whole request).
-MEMORY_LINE_MAX_CHARACTERS = 1500
-
-# Used only to REPORT how big each context is (not to limit it):
-# about 1 token per this many characters (3 is careful; normal English is about 4).
-CHARACTERS_PER_TOKEN_ESTIMATE = 3
+# Graph pictures (graphrag/graph_builder.py, --draw).
+GRAPH_PICTURES_FOLDER = RESULTS_FOLDER / "graph_pictures"
 
 
 # ------------------------------------------------------------------
@@ -217,8 +180,11 @@ DEFAULT_SPLIT = "dev"
 # How many questions a run uses by default (a fixed random sample; 0 = all).
 DEFAULT_NUMBER_OF_QUESTIONS = 20
 
-# Which methods to compare: "graph" (triplet graph RAG), "plain" (plain RAG).
+# Which methods to compare: "graph" (graph RAG), "plain" (plain RAG).
 DEFAULT_METHODS = ["graph", "plain"]
+
+# Saved answers, tables and readable files of each run.
+RUNS_FOLDER = RESULTS_FOLDER / "runs"
 
 # Fixed random seed: the same splits and samples every time.
 RANDOM_SEED = 42
@@ -235,11 +201,11 @@ def show_path(path):
 
     Returns:
         str: The path relative to the project folder, with "/" between folders
-            (for example "data/dmr_dev.jsonl"). A path outside the project folder
-            is returned in full.
+            (for example "data/dmr/dmr_dev.jsonl"). A path outside the project
+            folder is returned in full.
 
     Example:
-        show_path(DATA_FOLDER / "dmr_dev.jsonl")  ->  "data/dmr_dev.jsonl"
+        show_path(DMR_FOLDER / "dmr_dev.jsonl")  ->  "data/dmr/dmr_dev.jsonl"
     """
     full_path = Path(path).resolve()
     if not full_path.is_relative_to(PROJECT_ROOT_FOLDER):
