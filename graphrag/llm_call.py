@@ -27,6 +27,7 @@ How to use it:
 """
 
 import config
+from harness.groq_client import RequestTooLargeError
 from graphrag.embedding import cos_sim
 from graphrag.embedding import embed
 from graphrag.graph_search import expend
@@ -42,7 +43,7 @@ def ask_llm(groq_client, context, question):
         question (str): The question.
 
     Returns:
-        str: The model's answer.
+        str: The model's answer ("(no answer: ...)" if the context was too large to send).
 
     Example:
         ask_llm(groq_client, "Fact: dinner moved to saturday\\nSource: ...", "When is the dinner?")
@@ -56,7 +57,12 @@ CONTEXT:
 
 QUESTION: {question}"""
     messages = [{"role": "user", "content": prompt}]
-    return groq_client.ask_main_model(messages).text
+
+    # A context too big for one Groq request cannot be answered; say so instead of stopping the run.
+    try:
+        return groq_client.ask_main_model(messages).text
+    except RequestTooLargeError:
+        return "(no answer: the context was too large to send)"
 
 
 def graph_rag(groq_client, question, memory, ask_model=True):
@@ -69,7 +75,7 @@ def graph_rag(groq_client, question, memory, ask_model=True):
         ask_model (bool): False = only build the context (no model call).
 
     Returns:
-        dict: "answer" ("" when ask_model is False), "context", "found" (the start
+        dict: "answer" (None when ask_model is False), "context", "found" (the start
             facts) and "subgraph" (every fact in the context).
 
     Example:
@@ -92,7 +98,7 @@ def graph_rag(groq_client, question, memory, ask_model=True):
         context += f"Fact: {f['subject']} {f['relation']} {f['object']}\n"
         context += f"Source: {memory['conversation'][f['line']]}\n"
 
-    answer = ""
+    answer = None
     if ask_model:
         answer = ask_llm(groq_client, context, question)
     return {"answer": answer, "context": context, "found": found, "subgraph": subgraph}
@@ -108,7 +114,7 @@ def plain_rag(groq_client, question, memory, ask_model=True):
         ask_model (bool): False = only build the context (no model call).
 
     Returns:
-        dict: "answer" ("" when ask_model is False), "context" and "best" (the line numbers).
+        dict: "answer" (None when ask_model is False), "context" and "best" (the line numbers).
 
     Example:
         plain_rag(groq_client, "Where do I study?", memory)["best"]  ->  [0, 2, 7, 9]
@@ -118,7 +124,7 @@ def plain_rag(groq_client, question, memory, ask_model=True):
     best = sorted(int(i) for i in scores.argsort(descending=True)[:k])
     context = "\n".join(memory["conversation"][i] for i in best)
 
-    answer = ""
+    answer = None
     if ask_model:
         answer = ask_llm(groq_client, context, question)
     return {"answer": answer, "context": context, "best": best}

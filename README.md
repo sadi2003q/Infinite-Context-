@@ -24,7 +24,8 @@ graphrag/embedding.py              the embedding model
 graphrag/graph_builder.py          clean, aliases, build_graph, draw_graph
 graphrag/graph_search.py           search_fact, expend
 graphrag/llm_call.py               ask_llm, graph_rag, plain_rag
-graphrag/run.py                    the running file
+graphrag/run.py                    the running file (minimal)
+graphrag/run_log.py                after the search: judge checks, saving, tables, readable files
 results/                           saved triplets, graph pictures and run results (not committed)
 ```
 
@@ -45,10 +46,9 @@ GROQ_API_KEY_2=...
 ## Run
 
 ```bash
-# The notebook's toy chat, printing every context, and saving graph pictures
+# The notebook's toy chat, saving graph pictures
 python -m graphrag.run \
     --benchmark toy \
-    --show \
     --draw
 
 # DMR, all 100 development chats, search only (does the context hold the answer?)
@@ -70,7 +70,7 @@ python -m graphrag.run \
 Each result is one of: `correct`, `answer_miss` (the answer was in the context
 but the model got it wrong), `search_miss` (the answer was not in the context).
 
-Results go to `results/runs/<setting name>/`: `contexts.txt` (every question with
-its context and answer), `search_misses.txt`, `answer_misses.txt`, `tables.txt`
-and `records.jsonl`. Triplets are saved per chat in `results/triplets/`, so a rerun
+Results go to `results/runs/<run name>/graph/` and `.../plain/`: `contexts.txt`
+(every question with its search facts, context and answer), `search_misses.txt`,
+`answer_misses.txt`, `tables.txt` and `records.jsonl`. Triplets are saved per chat in `results/triplets/`, so a rerun
 makes no extraction calls.

@@ -180,8 +180,6 @@ DEFAULT_SPLIT = "dev"
 # How many questions a run uses by default (a fixed random sample; 0 = all).
 DEFAULT_NUMBER_OF_QUESTIONS = 20
 
-# Which methods to compare: "graph" (graph RAG), "plain" (plain RAG).
-DEFAULT_METHODS = ["graph", "plain"]
 
 # Saved answers, tables and readable files of each run.
 RUNS_FOLDER = RESULTS_FOLDER / "runs"
