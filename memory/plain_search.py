@@ -1,23 +1,22 @@
 """
-Step 1c: plain search (plain RAG), the baseline the graph search must beat.
+Step 1c: plain search (plain RAG), the baseline, exactly like the notebook's plain_rag.
 
 No triplets and no graph: every chat line is compared with the question by
-meaning, and the closest lines go into memory until the token budget is full.
+meaning, and the k closest lines (config.PLAIN_SEARCH_LINES) are the context,
+written oldest first.
 
     Question: "Where do I study?"
-    closest lines: [turn 0] user: Hi, I am Rahim and I study CSE at North South University.  (0.71)
-                   [turn 7] user: I live in Bashundhara.                                     (0.38)
+    closest lines: turn 0 (0.71), turn 7 (0.38), ...
+    context:
+        [session 1 | turn 0] user: Hi, I am Rahim and I study CSE at North South University.
+        [session 1 | turn 7] user: I live in Bashundhara.
 
-It uses the same embedding model, the same budget and the same memory format
-as the graph search (memory/memory_text.py), so a difference in results comes
-only from WHICH lines each search picks.
-
-Check this step by itself:
+Check this step by itself (no Groq calls):
 
     python -m memory.plain_search
     python -m memory.plain_search --question "Where do I live?"
 
-Public functions: plain_search(question_text, budget_tokens)
+Public functions: plain_search(question_text)
 """
 
 import argparse
@@ -28,20 +27,19 @@ import numpy
 import config
 from memory.embedder import embed_texts
 from memory.memory_text import estimate_tokens
-from memory.memory_text import format_turn
-from memory.memory_text import write_memory_text
+from memory.memory_text import write_line_context
 
 
 class PlainSearch:
-    """Finds the chat lines closest in meaning to a question (no graph).
+    """Finds the k chat lines closest in meaning to a question (no graph).
 
     Attributes:
         turns (list of dict): The chat's turns (common format).
-        turn_vectors (numpy.ndarray): One meaning vector per turn.
+        turn_vectors (numpy.ndarray): One meaning vector per turn (the notebook's line_vectors).
 
     Example:
         plain_search = PlainSearch(conversation)
-        found = plain_search.plain_search("Where do I study?", budget_tokens=300)
+        found = plain_search.plain_search("Where do I study?")
     """
 
     def __init__(self, conversation):
@@ -60,13 +58,11 @@ class PlainSearch:
             turn_texts.append(f"{turn['speaker']}: {turn['text']}")
         self.turn_vectors = embed_texts(turn_texts)
 
-    def plain_search(self, question_text, budget_tokens=config.MEMORY_BUDGET_TOKENS):
-        """Put the closest chat lines into memory until the budget is full.
+    def plain_search(self, question_text):
+        """Take the k closest chat lines as the context.
 
         Args:
             question_text (str): The question.
-            budget_tokens (int): The most tokens the memory may use.
-                Default: config.MEMORY_BUDGET_TOKENS.
 
         Returns:
             dict: Same keys as TripletGraph.graph_search:
@@ -74,37 +70,33 @@ class PlainSearch:
                 search_seconds, trace ({"closest": ["turn 0 (0.71)", ...]}).
 
         Example:
-            found = plain_search.plain_search("Where do I study?", 300)
-            found["turn_numbers"]  ->  [0, 7]
+            found = plain_search.plain_search("Where do I study?")
+            found["turn_numbers"]  ->  [0, 2, 7, 9]
         """
         start_time = time.time()
         if len(self.turns) == 0:
             return {"memory_text": "", "turn_numbers": [], "triplet_count": 0, "memory_tokens": 0,
                     "search_seconds": 0.0, "trace": {"closest": []}}
 
-        # How close every line is to the question, closest first.
+        # How close every line is to the question; keep the k closest.
         question_vector = embed_texts([question_text])[0]
         similarities = self.turn_vectors @ question_vector
-        ranked_positions = numpy.argsort(-similarities)
 
-        # Add the closest lines while they fit (the header also costs tokens).
         chosen_turns = []
         closest_labels = []
-        used_tokens = estimate_tokens("Original chat lines (oldest first):\n")
-        for position in ranked_positions:
+        for position in numpy.argsort(-similarities)[: config.PLAIN_SEARCH_LINES]:
             turn = self.turns[int(position)]
-            cost = estimate_tokens(format_turn(turn)) + 1
-            if used_tokens + cost > budget_tokens:
-                continue
             chosen_turns.append(turn)
             closest_labels.append(f"turn {turn['turn_number']} ({similarities[int(position)]:.2f})")
-            used_tokens = used_tokens + cost
 
-        memory_text = write_memory_text([], chosen_turns)
+        # The context: the chosen lines, oldest first.
+        memory_text = write_line_context(chosen_turns)
+
         turn_numbers = []
         for turn in chosen_turns:
             turn_numbers.append(turn["turn_number"])
         turn_numbers.sort()
+
         return {
             "memory_text": memory_text,
             "turn_numbers": turn_numbers,
@@ -133,14 +125,16 @@ def main():
                         help=f"Split of the benchmark. Default: {config.DEFAULT_SPLIT}.")
     parser.add_argument("--conversation-index", type=int, default=0, help="Which chat, from 0. Default: 0.")
     parser.add_argument("--question", default="", help="Your own question (default: the chat's own questions).")
-    parser.add_argument("--budget", type=int, default=300, help="Memory size in tokens. Default: 300.")
+    parser.add_argument("--k", type=int, default=config.PLAIN_SEARCH_LINES,
+                        help=f"How many closest lines. Default: {config.PLAIN_SEARCH_LINES}.")
     arguments = parser.parse_args()
 
+    config.PLAIN_SEARCH_LINES = arguments.k
     conversation = load_one_conversation(arguments.benchmark, arguments.split, arguments.conversation_index)
     plain_search = PlainSearch(conversation)
 
     print("=" * 70)
-    print(f"Step 1c check | plain search on {conversation['conversation_id']} | budget {arguments.budget} tokens")
+    print(f"Step 1c check | plain search on {conversation['conversation_id']} | k {arguments.k}")
     print("=" * 70)
 
     questions_to_search = []
@@ -151,10 +145,10 @@ def main():
             questions_to_search.append((question["question"], question.get("evidence_turn_numbers", [])))
 
     for question_text, evidence_turn_numbers in questions_to_search:
-        found = plain_search.plain_search(question_text, arguments.budget)
+        found = plain_search.plain_search(question_text)
         print("-" * 70)
         print(f"Q: {question_text}")
-        print(f"  closest lines: {', '.join(found['trace']['closest'][:10])}")
+        print(f"  closest lines: {', '.join(found['trace']['closest'])}")
         if len(evidence_turn_numbers) > 0:
             missing = sorted(set(evidence_turn_numbers) - set(found["turn_numbers"]))
             if len(missing) == 0:

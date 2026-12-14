@@ -406,7 +406,7 @@ def main():
     # Step 4: show a few chats.
     show_samples(conversations, NUMBER_OF_SAMPLES_TO_SHOW)
     print("-" * 60)
-    print("Done. Next: python -m experiments.step1_triplet_rag --benchmark dmr --questions 20 --budget 300")
+    print("Done. Next: python -m experiments.step1_triplet_rag --benchmark dmr --questions 20")
 
 
 if __name__ == "__main__":

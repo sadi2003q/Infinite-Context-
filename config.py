@@ -4,7 +4,7 @@ Default settings for the triplet graph RAG harness, all in one place.
 Every script reads its default values from this file. Terminal arguments
 (argparse) override them, for example:
 
-    python -m experiments.step1_triplet_rag --benchmark dmr --budget 300
+    python -m experiments.step1_triplet_rag --benchmark dmr --radius 1
 
 To print all current settings, run:
 
@@ -175,42 +175,36 @@ EMBEDDING_BATCH_SIZE = 64
 
 
 # ------------------------------------------------------------------
-# Step 1: graph search (memory/triplet_graph.py)
+# Step 1: graph search (memory/triplet_graph.py), the same parameters as the notebook
 # ------------------------------------------------------------------
-# Start: the triplets closest to the question by meaning.
-GRAPH_START_TRIPLETS = 10
+# k: how many triplets closest to the question (by meaning) start the search.
+GRAPH_START_TRIPLETS = 5
 
-# How many graph steps to walk from the start triplets (0 = no walk).
-GRAPH_WALK_STEPS = 1
+# radius: how many graph steps to walk from the start triplets' nodes.
+# Every link of a reached node is added (the "region" around the start triplets).
+GRAPH_RADIUS = 1
 
-# From each node, at most this many neighbour triplets are added (the ones
-# closest to the question). Without a cap, one popular node could add hundreds.
-GRAPH_TRIPLETS_PER_NODE = 8
-
-# A node with more triplets than this is a "hub" (it links almost everything),
-# so the walk does not pass through it. Speakers (user, Speaker 1, ...) are always hubs.
-GRAPH_HUB_MIN_TRIPLETS = 40
-
-# If start + walked triplets do not fill the budget, the next closest triplets
-# fill the rest; at most this many are looked at.
-GRAPH_FILL_CANDIDATES = 300
+# max_fact: if the region has more triplets than this, only the ones closest
+# to the question are kept.
+GRAPH_MAX_TRIPLETS = 200
 
 
 # ------------------------------------------------------------------
-# Step 1: the memory given to the answer model (memory/memory_text.py)
+# Step 1: plain search (memory/plain_search.py), the same as the notebook
 # ------------------------------------------------------------------
-# Memory size in tokens, the SAME for every method so the comparison is fair.
-# A whole DMR chat is only about 1,500 tokens: use a small budget there (for
-# example 300) to see a difference between methods.
-MEMORY_BUDGET_TOKENS = 1000
+# k: how many chat lines closest to the question go into the context.
+PLAIN_SEARCH_LINES = 4
 
-# A chat line put into memory is cut to this many characters.
+
+# ------------------------------------------------------------------
+# Step 1: context text (memory/memory_text.py)
+# ------------------------------------------------------------------
+# A chat line put into the context is cut to this many characters
+# (long LongMemEval assistant answers would otherwise fill the whole request).
 MEMORY_LINE_MAX_CHARACTERS = 1500
 
-# True = the memory lists the found triplets above the original chat lines.
-MEMORY_SHOW_TRIPLETS = True
-
-# About 1 token per this many characters (3 is careful; normal English is about 4).
+# Used only to REPORT how big each context is (not to limit it):
+# about 1 token per this many characters (3 is careful; normal English is about 4).
 CHARACTERS_PER_TOKEN_ESTIMATE = 3
 
 

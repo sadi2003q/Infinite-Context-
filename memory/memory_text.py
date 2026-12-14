@@ -1,33 +1,31 @@
 """
-Writes the memory text the answer model reads, within a token budget.
+Writes the context text the answer model reads, in the same shape as the notebook.
 
-Both searches (graph and plain) use these same functions, so the only
-difference between them is WHICH lines they pick, never how the lines are
-written or counted. That keeps the comparison fair.
+Graph search context (one "Fact" + its "Source" line per triplet, like graph_rag):
 
-What a memory looks like:
+    Fact: karim allergic to peanuts
+    Source: [session 1 | turn 4] user: He is allergic to peanuts.
+    Fact: user plans to cook chicken satay with peanut sauce
+    Source: [session 1 | turn 5] user: I was thinking of cooking chicken satay with peanut sauce.
 
-    Facts found:
-    - karim | allergic to | peanuts
-    - user | plans to cook | chicken satay with peanut sauce
+Plain search context (the chosen lines in time order, like plain_rag):
 
-    Original chat lines (oldest first):
-    [session 1 | turn 4] user: He is allergic to peanuts.
-    [session 1 | turn 5] user: I was thinking of cooking chicken satay with peanut sauce.
+    [session 1 | turn 2] user: My friend Karim is coming for dinner on Friday.
+    [session 1 | turn 9] user: Actually, dinner moved to Saturday.
 
-The "Facts found" part appears only for the graph search, and only when
-config.MEMORY_SHOW_TRIPLETS is True.
+Each source line also shows its date and turn number, so the answer model can
+"trust the later one" when two lines disagree.
 
 How to use it:
 
-    from memory.memory_text import estimate_tokens, format_turn, write_memory_text
+    from memory.memory_text import write_fact_context, write_line_context, estimate_tokens
 """
 
 import config
 
 
 def estimate_tokens(text):
-    """Estimate how many tokens a text uses, without a model.
+    """Estimate how many tokens a text uses, without a model (only to report context size).
 
     Uses config.CHARACTERS_PER_TOKEN_ESTIMATE characters per token, rounded up.
 
@@ -45,32 +43,32 @@ def estimate_tokens(text):
 
 
 def format_triplet(triplet):
-    """Write one triplet as one memory line.
+    """Write one triplet as "subject relation object", the notebook's fact text.
 
     Args:
         triplet (dict): With "subject", "relation" and "object".
 
     Returns:
-        str: For example "- karim | allergic to | peanuts".
+        str: For example "karim allergic to peanuts".
 
     Example:
         format_triplet({"subject": "karim", "relation": "allergic to", "object": "peanuts"})
-        ->  "- karim | allergic to | peanuts"
+        ->  "karim allergic to peanuts"
     """
-    return f"- {triplet['subject']} | {triplet['relation']} | {triplet['object']}"
+    return f"{triplet['subject']} {triplet['relation']} {triplet['object']}"
 
 
 def format_turn(turn):
     """Write one chat line with its date and turn number.
 
     The text is cut to config.MEMORY_LINE_MAX_CHARACTERS, so one very long line
-    cannot fill the whole budget.
+    (for example a long assistant answer in LongMemEval) cannot fill the request.
 
     Args:
         turn (dict): A turn in the common format.
 
     Returns:
-        str: For example "[2023/05/20 (Sat) 02:21 | turn 4] user: He is allergic to peanuts."
+        str: For example "[session 1 | turn 4] user: He is allergic to peanuts."
 
     Example:
         format_turn({"turn_number": 4, "session_number": 0, "session_date": "session 1",
@@ -88,33 +86,46 @@ def format_turn(turn):
     return f"[{date_label} | turn {turn['turn_number']}] {turn['speaker']}: {text}"
 
 
-def write_memory_text(triplets, turns):
-    """Write the full memory: the triplets (if shown), then the chat lines oldest first.
+def write_fact_context(triplets, turn_by_number):
+    """Write the graph search context: "Fact: ..." then "Source: ..." for every triplet.
 
     Args:
-        triplets (list of dict): Triplets to list (may be empty; plain search gives none).
-        turns (list of dict): Chat lines to include, in any order.
+        triplets (list of dict): The triplets of the region, in order.
+        turn_by_number (dict): {turn_number: turn}, to find each triplet's source line.
 
     Returns:
-        str: The memory text.
+        str: The context text ("" if there are no triplets).
 
     Example:
-        write_memory_text([], [turn_4, turn_5])
-        ->  "Original chat lines (oldest first):\\n[session 1 | turn 4] user: ..."
+        write_fact_context([karim_triplet], turn_by_number)
+        ->  "Fact: karim allergic to peanuts\\nSource: [session 1 | turn 4] user: He is allergic to peanuts."
     """
     lines = []
+    for triplet in triplets:
+        source_turn = turn_by_number[triplet["turn_number"]]
+        lines.append(f"Fact: {format_triplet(triplet)}")
+        lines.append(f"Source: {format_turn(source_turn)}")
+    return "\n".join(lines)
 
-    if config.MEMORY_SHOW_TRIPLETS and len(triplets) > 0:
-        lines.append("Facts found:")
-        for triplet in triplets:
-            lines.append(format_triplet(triplet))
-        lines.append("")
 
+def write_line_context(turns):
+    """Write the plain search context: the chosen chat lines, oldest first.
+
+    Args:
+        turns (list of dict): The chosen lines, in any order.
+
+    Returns:
+        str: One line per turn, sorted by turn number.
+
+    Example:
+        write_line_context([turn_9, turn_2])
+        ->  "[session 1 | turn 2] user: My friend Karim ...\\n[session 1 | turn 9] user: Actually, ..."
+    """
     sorted_turns = sorted(turns, key=get_turn_number)
-    lines.append("Original chat lines (oldest first):")
+
+    lines = []
     for turn in sorted_turns:
         lines.append(format_turn(turn))
-
     return "\n".join(lines)
 
 

@@ -25,18 +25,18 @@ from harness.groq_client import RequestTooLargeError
 from harness.groq_client import make_messages
 
 
-ANSWER_SYSTEM_PROMPT = "You answer questions about a long past conversation, using only the memory you are given."
+ANSWER_SYSTEM_PROMPT = "You answer questions about a long past conversation, using only the context you are given."
 
-ANSWER_PROMPT_TEMPLATE = """Memory found by search in the past conversation:
+ANSWER_PROMPT_TEMPLATE = """Context found by search in the past conversation:
 {memory_text}
 
 Date of the question: {question_date}
 Question: {question}
 
 Rules:
-- Use only the memory. If two lines disagree, trust the later one (newer date or higher turn number).
-- If the memory does not hold the answer, say that you don't know.
-- First write FACTS: the memory lines you use, in short. Then write FINAL ANSWER: a short answer (one or two sentences)."""
+- Use only the context. If two lines disagree, trust the later one (newer date or higher turn number).
+- If the context does not hold the answer, say that you don't know.
+- First write FACTS: the context lines you use, in short. Then write FINAL ANSWER: a short answer (one or two sentences)."""
 
 # The words that start the part of the reply that is judged.
 FINAL_ANSWER_MARKER = "FINAL ANSWER:"
@@ -140,7 +140,7 @@ def read_final_answer(reply_text):
 # Check this step by itself
 # ------------------------------------------------------------------
 def main():
-    """Answer the toy chat's questions from plain-search memory and print the replies (3 Groq calls).
+    """Answer the toy chat's questions from the plain-search context and print the replies (3 Groq calls).
 
     Returns:
         None.
@@ -154,11 +154,11 @@ def main():
     answer_model = AnswerModel(GroqClient())
 
     print("=" * 70)
-    print("Step 1d check | answers to the toy questions (plain-search memory, 300 tokens)")
+    print("Step 1d check | answers to the toy questions (plain-search context)")
     print("=" * 70)
 
     for question in conversation["questions"]:
-        found = plain_search.plain_search(question["question"], 300)
+        found = plain_search.plain_search(question["question"])
         result = answer_model.answer(question, found["memory_text"])
         print("-" * 70)
         print(f"Q: {question['question']}")

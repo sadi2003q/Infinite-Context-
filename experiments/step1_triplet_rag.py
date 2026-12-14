@@ -10,7 +10,7 @@ only that part next:
     extraction      no triplet was taken from the evidence lines
                     -> fix memory/triplet_extractor.py (prompt, group size, ...)
     search          triplets exist, but the search did not put the evidence into memory
-                    -> fix memory/triplet_graph.py (start, walk, hubs, budget, ...)
+                    -> fix memory/triplet_graph.py (k, radius, max_fact, ...)
     search_partial  only part of the evidence reached memory (multi-line answers)
                     -> fix memory/triplet_graph.py
     answer          all evidence was in memory, but the answer was still wrong
@@ -24,7 +24,7 @@ used up for the day) continues where it stopped when you run the same command.
 Run from the project folder, for example:
 
     python -m experiments.step1_triplet_rag --benchmark toy --show-memory
-    python -m experiments.step1_triplet_rag --benchmark dmr --questions 20 --budget 300
+    python -m experiments.step1_triplet_rag --benchmark dmr --questions 20 --radius 1
     python -m experiments.step1_triplet_rag --benchmark longmemeval_s --questions 10
 
 Saved in results/step1/<setting name>/:
@@ -80,14 +80,14 @@ def parse_arguments():
                         help=f"How many questions (fixed random sample; 0 = all). Default: {config.DEFAULT_NUMBER_OF_QUESTIONS}.")
     parser.add_argument("--methods", nargs="+", choices=["graph", "plain"], default=config.DEFAULT_METHODS,
                         help=f"Which searches to compare. Default: {' '.join(config.DEFAULT_METHODS)}.")
-    parser.add_argument("--budget", type=int, default=config.MEMORY_BUDGET_TOKENS,
-                        help=f"Memory size in tokens, the same for every method. Default: {config.MEMORY_BUDGET_TOKENS}.")
-    parser.add_argument("--start-triplets", type=int, default=config.GRAPH_START_TRIPLETS,
-                        help=f"Start triplets found by meaning. Default: {config.GRAPH_START_TRIPLETS}.")
-    parser.add_argument("--walk-steps", type=int, default=config.GRAPH_WALK_STEPS,
-                        help=f"Graph steps to walk (0 = no walk). Default: {config.GRAPH_WALK_STEPS}.")
-    parser.add_argument("--triplets-per-node", type=int, default=config.GRAPH_TRIPLETS_PER_NODE,
-                        help=f"Most triplets added per node while walking. Default: {config.GRAPH_TRIPLETS_PER_NODE}.")
+    parser.add_argument("--k", type=int, default=config.GRAPH_START_TRIPLETS,
+                        help=f"Graph search: start triplets closest to the question. Default: {config.GRAPH_START_TRIPLETS}.")
+    parser.add_argument("--radius", type=int, default=config.GRAPH_RADIUS,
+                        help=f"Graph search: steps to walk from the start triplets. Default: {config.GRAPH_RADIUS}.")
+    parser.add_argument("--max-fact", type=int, default=config.GRAPH_MAX_TRIPLETS,
+                        help=f"Graph search: most triplets in the region. Default: {config.GRAPH_MAX_TRIPLETS}.")
+    parser.add_argument("--plain-k", type=int, default=config.PLAIN_SEARCH_LINES,
+                        help=f"Plain search: closest lines in the context. Default: {config.PLAIN_SEARCH_LINES}.")
     parser.add_argument("--extraction-model", choices=["helper", "main"], default=config.TRIPLET_EXTRACTION_MODEL,
                         help=f"Model that extracts triplets. Default: {config.TRIPLET_EXTRACTION_MODEL}.")
     parser.add_argument("--fresh", action="store_true",
@@ -99,7 +99,7 @@ def parse_arguments():
 
 
 def apply_arguments_to_config(arguments):
-    """Copy the graph settings from the terminal into config, so every file uses them.
+    """Copy the search settings from the terminal into config, so every file uses them.
 
     Args:
         arguments (argparse.Namespace): From parse_arguments.
@@ -107,9 +107,10 @@ def apply_arguments_to_config(arguments):
     Returns:
         None.
     """
-    config.GRAPH_START_TRIPLETS = arguments.start_triplets
-    config.GRAPH_WALK_STEPS = arguments.walk_steps
-    config.GRAPH_TRIPLETS_PER_NODE = arguments.triplets_per_node
+    config.GRAPH_START_TRIPLETS = arguments.k
+    config.GRAPH_RADIUS = arguments.radius
+    config.GRAPH_MAX_TRIPLETS = arguments.max_fact
+    config.PLAIN_SEARCH_LINES = arguments.plain_k
 
 
 def make_run_folder(arguments):
@@ -119,14 +120,14 @@ def make_run_folder(arguments):
         arguments (argparse.Namespace): From parse_arguments.
 
     Returns:
-        pathlib.Path: For example results/step1/dmr_dev_q20_b300_s10_w1_p8_helper/
+        pathlib.Path: For example results/step1/dmr_dev_q20_k5_r1_m200_pk4_helper/
 
     Example:
-        make_run_folder(arguments).name  ->  "dmr_dev_q20_b300_s10_w1_p8_helper"
+        make_run_folder(arguments).name  ->  "dmr_dev_q20_k5_r1_m200_pk4_helper"
     """
     folder_name = (
-        f"{arguments.benchmark}_{arguments.split}_q{arguments.questions}_b{arguments.budget}"
-        f"_s{arguments.start_triplets}_w{arguments.walk_steps}_p{arguments.triplets_per_node}"
+        f"{arguments.benchmark}_{arguments.split}_q{arguments.questions}"
+        f"_k{arguments.k}_r{arguments.radius}_m{arguments.max_fact}_pk{arguments.plain_k}"
         f"_{arguments.extraction_model}"
     )
     run_folder = config.RESULTS_FOLDER / "step1" / folder_name
@@ -323,7 +324,7 @@ def evidence_found_flags(question, memory_turn_numbers):
 # ------------------------------------------------------------------
 # One question, one method
 # ------------------------------------------------------------------
-def run_one_question(tools, conversation, question, method, budget, turns_with_triplets):
+def run_one_question(tools, conversation, question, method, turns_with_triplets):
     """Search, answer, judge and diagnose one question with one method.
 
     Args:
@@ -331,7 +332,6 @@ def run_one_question(tools, conversation, question, method, budget, turns_with_t
         conversation (dict): The conversation.
         question (dict): The question.
         method (str): "graph" or "plain".
-        budget (int): Memory size in tokens.
         turns_with_triplets (set of int): Turn numbers that gave at least one triplet.
 
     Returns:
@@ -342,9 +342,9 @@ def run_one_question(tools, conversation, question, method, budget, turns_with_t
     """
     # Step 1: search.
     if method == "graph":
-        found = tools["triplet_graph"].graph_search(question["question"], budget)
+        found = tools["triplet_graph"].graph_search(question["question"])
     else:
-        found = tools["plain_search"].plain_search(question["question"], budget)
+        found = tools["plain_search"].plain_search(question["question"])
 
     # Step 2: answer from that memory only.
     answer_result = tools["answer_model"].answer(question, found["memory_text"])
@@ -410,11 +410,11 @@ def show_one_record(record):
     """
     tqdm.write("-" * 70)
     tqdm.write(f"[{record['method']}] {record['question_id']} | {record['failure_step'].upper()} "
-               f"| memory {record['memory_tokens']} tokens")
+               f"| context {record['memory_tokens']} tokens")
     tqdm.write(f"Q: {record['question']}")
     tqdm.write(f"Correct: {record['correct_answer']}")
     tqdm.write(f"Answer : {record['model_answer']}")
-    tqdm.write("Memory:")
+    tqdm.write("Context:")
     tqdm.write(record["memory_text"])
 
 
@@ -468,8 +468,8 @@ def build_tables(records, methods, extraction_counts):
 
     # Table 1: results per method.
     lines.append("Results per method")
-    lines.append(f"  {'Method':<8} {'Questions':>9} {'Correct':>8} {'Evidence':>9} {'All evid.':>10} {'Memory':>8} {'Search':>8}")
-    lines.append(f"  {'':<8} {'':>9} {'':>8} {'in memory':>9} {'in memory':>10} {'tokens':>8} {'ms':>8}")
+    lines.append(f"  {'Method':<8} {'Questions':>9} {'Correct':>8} {'Evidence':>10} {'All evid.':>10} {'Context':>8} {'Search':>8}")
+    lines.append(f"  {'':<8} {'':>9} {'':>8} {'in context':>10} {'in context':>10} {'tokens':>8} {'ms':>8}")
     for method in methods:
         method_records = records_of_method(records, method)
         if len(method_records) == 0:
@@ -495,7 +495,7 @@ def build_tables(records, methods, extraction_counts):
 
         lines.append(
             f"  {method:<8} {len(method_records):>9} {percent(correct_count, len(method_records)):>8} "
-            f"{percent(evidence_count, with_evidence_count):>9} {percent(all_evidence_count, with_evidence_count):>10} "
+            f"{percent(evidence_count, with_evidence_count):>10} {percent(all_evidence_count, with_evidence_count):>10} "
             f"{total_tokens / len(method_records):>8.0f} {1000 * total_seconds / len(method_records):>8.1f}"
         )
 
@@ -549,9 +549,9 @@ def build_tables(records, methods, extraction_counts):
     all_stats = list(stats_by_conversation.values())
     if len(all_stats) > 0:
         lines.append("")
-        lines.append(f"Memory size ({len(all_stats)} conversations)")
+        lines.append(f"Graph size ({len(all_stats)} conversations)")
         lines.append(f"  {'':<16} {'average':>10} {'largest':>10}")
-        for key in ["turns", "triplets", "nodes", "links", "hubs", "build_seconds"]:
+        for key in ["turns", "triplets", "nodes", "links", "build_seconds"]:
             values = []
             for stats in all_stats:
                 values.append(stats[key])
@@ -602,7 +602,7 @@ def write_failures_file(records, failures_path):
                 failures_file.write("Search path:\n")
                 for trace_step, labels in record["trace"].items():
                     failures_file.write(f"  {trace_step}: {labels[:8]}\n")
-                failures_file.write("Memory:\n")
+                failures_file.write("Context:\n")
                 failures_file.write(record["memory_text"] + "\n")
     return wrong_count
 
@@ -644,8 +644,8 @@ def main():
 
     print("=" * 70)
     print(f"Step 1 | triplet graph RAG | {arguments.benchmark} {arguments.split} | methods: {', '.join(arguments.methods)}")
-    print(f"budget {arguments.budget} tokens | start triplets {arguments.start_triplets} | walk steps {arguments.walk_steps} "
-          f"| per node {arguments.triplets_per_node} | extraction: {arguments.extraction_model}")
+    print(f"graph: k {arguments.k} | radius {arguments.radius} | max_fact {arguments.max_fact} "
+          f"| plain: k {arguments.plain_k} | extraction: {arguments.extraction_model}")
     print(f"Saving to {config.show_path(run_folder)}/")
     print("=" * 70)
 
@@ -706,7 +706,7 @@ def main():
                     if (question["question_id"], method) in done_keys:
                         continue
 
-                    record = run_one_question(tools, conversation, question, method, arguments.budget, turns_with_triplets)
+                    record = run_one_question(tools, conversation, question, method, turns_with_triplets)
                     save_record(records_path, record)
                     records.append(record)
                     done_keys.add((question["question_id"], method))

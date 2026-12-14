@@ -5,10 +5,11 @@ past conversation while reading only a small memory.
 
 Every chat line is turned into small facts called **triplets** (subject, relation,
 object), for example `karim | allergic to | peanuts`. The triplets form a
-**knowledge graph**. For a question, the harness finds the closest triplets by
-meaning, walks the graph to their neighbours, and gives the answer model those
-triplets plus the original chat lines behind them, within a fixed token budget.
-**Plain RAG** (the closest chat lines, no graph) is the baseline to beat.
+**knowledge graph**. For a question, the harness takes the `k` triplets closest by
+meaning, walks `radius` steps around them to collect the **region** (at most
+`max_fact` triplets), and gives the answer model each triplet with its original
+chat line. **Plain RAG** (the `k` closest chat lines, no graph) is the baseline.
+This is the method of the original notebook (G_rag_DMR.ipynb), with the same parameters.
 
 This branch starts clean and grows **step by step**. Every run says where each
 wrong answer went wrong (extraction, search or answer), so the next step fixes
@@ -54,7 +55,7 @@ python -m data.load_longmemeval
 
 ```bash
 python -m memory.triplet_extractor      # 1a: triplets per line
-python -m memory.triplet_graph          # 1b: graph search path per question
+python -m memory.triplet_graph          # 1b: graph region per question
 python -m memory.plain_search           # 1c: plain search per question (no Groq calls)
 python -m harness.answer_model          # 1d: answers from memory
 python -m harness.judge_model           # judge try-out (4 calls)
@@ -69,8 +70,11 @@ python -m experiments.step1_triplet_rag \
 
 python -m experiments.step1_triplet_rag \
     --benchmark dmr \
-    --questions 20 \
-    --budget 300
+    --questions 0 \
+    --k 5 \
+    --radius 1 \
+    --max-fact 200 \
+    --plain-k 4
 
 python -m experiments.step1_triplet_rag \
     --benchmark longmemeval_s \
@@ -78,7 +82,7 @@ python -m experiments.step1_triplet_rag \
 ```
 
 Results go to `results/step1/<setting name>/`: `records.jsonl`, `tables.txt` and
-`failures.txt` (every wrong answer with its step, evidence lines, search path and memory).
+`failures.txt` (every wrong answer with its step, evidence lines, search path and context).
 
 ## Progress
 
