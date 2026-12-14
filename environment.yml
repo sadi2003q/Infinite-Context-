@@ -1,0 +1,31 @@
+# ------------------------------------------------------------------
+# Conda environment for the triplet graph RAG harness
+#
+# Create it (first time):     conda env create -f environment.yml
+# Update it (new library):    conda env update -f environment.yml --prune
+# Turn it on:                 conda activate memory-harness
+# ------------------------------------------------------------------
+
+name: memory-harness
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      # Groq models (main, helper, judge), with automatic key switching.
+      - groq>=0.9.0
+      # Reads the .env file (GROQ_API_KEY_1=..., GROQ_API_KEY_2=..., ...).
+      - python-dotenv>=1.0.0
+      # Progress bars in the terminal.
+      - tqdm>=4.66
+      # Downloads the benchmark files.
+      - requests>=2.31
+      # The knowledge graph.
+      - networkx>=3.2
+      # Number arrays (meaning vectors and similarities).
+      - numpy>=1.26
+      # The embedding model (meaning search); also installs PyTorch.
+      - sentence-transformers>=3.0
