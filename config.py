@@ -646,7 +646,7 @@ SEARCH_BENCHMARK_SENTENCE_PACK_TURN_WEIGHT = 0.5
 # A sentence at least this similar in meaning to one already kept is a repeat and is skipped.
 SEARCH_BENCHMARK_SENTENCE_PACK_REPEAT_SIMILARITY = 0.92
 # note_pack: the best pieces kept whole, then every other turn as its short dated note.
-SEARCH_BENCHMARK_NOTE_PACK_WHOLE_PIECES = 3
+SEARCH_BENCHMARK_NOTE_PACK_WHOLE_PIECES = 1
 
 # Two-step search (method all+second_step): search, then search again from the
 # notes of the top hits, to find the second piece of a multi-hop answer.
