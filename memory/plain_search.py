@@ -27,6 +27,7 @@ import numpy
 import config
 from memory.embedder import embed_texts
 from memory.memory_text import estimate_tokens
+from memory.memory_text import format_turn
 from memory.memory_text import write_line_context
 
 
@@ -66,8 +67,8 @@ class PlainSearch:
 
         Returns:
             dict: Same keys as TripletGraph.graph_search:
-                memory_text, turn_numbers, triplet_count (always 0), memory_tokens,
-                search_seconds, trace ({"closest": ["turn 0 (0.71)", ...]}).
+                memory_text, context_facts (always []), source_lines, turn_numbers,
+                triplet_count (always 0), memory_tokens, search_seconds, trace ({"closest": ["turn 0 (0.71)", ...]}).
 
         Example:
             found = plain_search.plain_search("Where do I study?")
@@ -75,7 +76,8 @@ class PlainSearch:
         """
         start_time = time.time()
         if len(self.turns) == 0:
-            return {"memory_text": "", "turn_numbers": [], "triplet_count": 0, "memory_tokens": 0,
+            return {"memory_text": "", "context_facts": [], "source_lines": [], "turn_numbers": [],
+                    "triplet_count": 0, "memory_tokens": 0,
                     "search_seconds": 0.0, "trace": {"closest": []}}
 
         # How close every line is to the question; keep the k closest.
@@ -97,8 +99,18 @@ class PlainSearch:
             turn_numbers.append(turn["turn_number"])
         turn_numbers.sort()
 
+        # Saved for contexts.txt: plain search has no facts; its sources are the chosen lines.
+        turn_by_number = {}
+        for turn in chosen_turns:
+            turn_by_number[turn["turn_number"]] = turn
+        source_lines = []
+        for turn_number in turn_numbers:
+            source_lines.append(format_turn(turn_by_number[turn_number]))
+
         return {
             "memory_text": memory_text,
+            "context_facts": [],
+            "source_lines": source_lines,
             "turn_numbers": turn_numbers,
             "triplet_count": 0,
             "memory_tokens": estimate_tokens(memory_text),

@@ -42,6 +42,7 @@ import config
 from memory.embedder import embed_texts
 from memory.memory_text import estimate_tokens
 from memory.memory_text import format_triplet
+from memory.memory_text import format_turn
 from memory.memory_text import write_fact_context
 
 
@@ -122,6 +123,8 @@ class TripletGraph:
         Returns:
             dict:
                 - memory_text (str): the context the answer model reads ("Fact:" + "Source:" lines)
+                - context_facts (list of str): the triplets found, for example "karim allergic to peanuts"
+                - source_lines (list of str): the original chat lines behind them, oldest first
                 - turn_numbers (list of int): the chat lines inside, in order
                 - triplet_count (int): triplets inside
                 - memory_tokens (int): estimated size of memory_text (only reported)
@@ -264,8 +267,18 @@ class TripletGraph:
 
         memory_text = write_fact_context(region_triplets, self.turn_by_number)
 
+        # Saved for contexts.txt: the facts found, and the original lines behind them (oldest first).
+        context_facts = []
+        for triplet in region_triplets:
+            context_facts.append(format_triplet(triplet))
+        source_lines = []
+        for turn_number in sorted(turn_number_set):
+            source_lines.append(format_turn(self.turn_by_number[turn_number]))
+
         return {
             "memory_text": memory_text,
+            "context_facts": context_facts,
+            "source_lines": source_lines,
             "turn_numbers": sorted(turn_number_set),
             "triplet_count": len(region_triplets),
             "memory_tokens": estimate_tokens(memory_text),

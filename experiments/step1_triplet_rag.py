@@ -31,6 +31,8 @@ Saved in results/step1/<setting name>/:
     records.jsonl   one line per question and method (everything, for later analysis)
     tables.txt      the tables printed at the end
     failures.txt    every wrong answer with its step, evidence lines, search path and memory
+    contexts.txt    every question with its context (facts found), sources (original lines)
+                    and answer, easy to read
 
 See every option:  python -m experiments.step1_triplet_rag --help
 """
@@ -394,6 +396,8 @@ def run_one_question(tools, conversation, question, method, turns_with_triplets)
         "answer_seconds": round(answer_result["seconds"], 2),
         "error": answer_result["error"],
         "memory_stats": tools["triplet_graph"].get_stats(),
+        "context_facts": found["context_facts"],
+        "source_lines": found["source_lines"],
         "memory_text": found["memory_text"],
         "full_reply": answer_result["full_reply"],
     }
@@ -607,6 +611,66 @@ def write_failures_file(records, failures_path):
     return wrong_count
 
 
+def write_contexts_file(records, contexts_path):
+    """Write every question with its context, sources and answer, one block per question and method.
+
+    Example block:
+        QUESTION: When is the dinner?   [toy_q1 | graph | CORRECT]
+        CONTEXT (facts found):
+          - dinner moved to saturday
+        SOURCE (original chat lines):
+          [session 1 | turn 9] user: Actually, dinner moved to Saturday.
+        ANSWER:         Saturday.
+        CORRECT ANSWER: Saturday (it moved from Friday).
+
+    Args:
+        records (list of dict): Every saved record.
+        contexts_path (pathlib.Path): Where to write contexts.txt.
+
+    Returns:
+        None.
+    """
+    # Same question, both methods next to each other.
+    sorted_records = sorted(records, key=get_record_sort_key)
+
+    with open(contexts_path, "w", encoding="utf-8") as contexts_file:
+        for record in sorted_records:
+            if record["is_correct"]:
+                verdict_text = "CORRECT"
+            else:
+                verdict_text = "WRONG"
+
+            contexts_file.write("=" * 70 + "\n")
+            contexts_file.write(f"QUESTION: {record['question']}   "
+                                f"[{record['question_id']} | {record['method']} | {verdict_text}]\n")
+
+            context_facts = record.get("context_facts", [])
+            contexts_file.write("CONTEXT (facts found):\n")
+            if len(context_facts) == 0:
+                contexts_file.write("  (none: plain search uses the lines only)\n")
+            for fact_text in context_facts:
+                contexts_file.write(f"  - {fact_text}\n")
+
+            contexts_file.write("SOURCE (original chat lines):\n")
+            for source_line in record.get("source_lines", []):
+                contexts_file.write(f"  {source_line}\n")
+
+            contexts_file.write(f"ANSWER:         {record['model_answer']}\n")
+            contexts_file.write(f"CORRECT ANSWER: {record['correct_answer']}\n")
+
+
+def get_record_sort_key(record):
+    """Sort key for contexts.txt: by question, then by method.
+
+    Args:
+        record (dict): A saved record.
+
+    Returns:
+        tuple: (question_id, method).
+    """
+    return (record["question_id"], record["method"])
+
+
 def running_accuracy_text(records, methods):
     """Short text for the progress bar, for example "graph 80.0% | plain 75.0%".
 
@@ -734,8 +798,10 @@ def main():
     with open(run_folder / "tables.txt", "w", encoding="utf-8") as tables_file:
         tables_file.write(tables_text + "\n")
     wrong_count = write_failures_file(records, run_folder / "failures.txt")
+    write_contexts_file(records, run_folder / "contexts.txt")
 
-    print(f"Saved: {config.show_path(run_folder)}/ (records.jsonl, tables.txt, failures.txt: {wrong_count} wrong answers)")
+    print(f"Saved: {config.show_path(run_folder)}/ (records.jsonl, tables.txt, contexts.txt, "
+          f"failures.txt: {wrong_count} wrong answers)")
     if stop_message != "":
         print()
         print(stop_message)

@@ -81,7 +81,8 @@ python -m experiments.step1_triplet_rag \
     --questions 10
 ```
 
-Results go to `results/step1/<setting name>/`: `records.jsonl`, `tables.txt` and
+Results go to `results/step1/<setting name>/`: `records.jsonl`, `tables.txt`,
+`contexts.txt` (question, context, source lines and answer for every question) and
 `failures.txt` (every wrong answer with its step, evidence lines, search path and context).
 
 ## Progress
