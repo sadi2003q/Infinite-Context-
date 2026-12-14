@@ -1,22 +1,24 @@
 """
-Step 1: triplet graph RAG vs plain RAG, judged, through Groq.
+Step 1: triplet graph RAG vs plain RAG, through Groq, with the SEARCH measured separately.
 
 For every question and every method ("graph", "plain"):
-    search memory -> the answer model answers from that memory only -> the judge marks it.
+    1. search          -> a context (facts + original chat lines)
+    2. context check   -> the judge says whether the context holds the correct answer
+    3. answer + judge  -> the answer model answers from the context; the judge marks it
+                          (skipped with --search-only)
 
-Then every WRONG answer is given the step where it went wrong, so you can fix
-only that part next:
+Every question then gets one result:
 
-    extraction      no triplet was taken from the evidence lines
-                    -> fix memory/triplet_extractor.py (prompt, group size, ...)
-    search          triplets exist, but the search did not put the evidence into memory
-                    -> fix memory/triplet_graph.py (k, radius, max_fact, ...)
-    search_partial  only part of the evidence reached memory (multi-line answers)
-                    -> fix memory/triplet_graph.py
-    answer          all evidence was in memory, but the answer was still wrong
-                    -> fix harness/answer_model.py (prompt or model)
-    unknown         the benchmark marks no evidence lines (DMR, abstention questions):
-                    read failures.txt by hand
+    correct       the answer was right
+    answer_miss   the context HELD the answer, but the answer model got it wrong
+                  -> a model problem (set aside for now)
+    search_miss   the context did NOT hold the answer
+                  -> a search problem: this is what we fix first
+    found         (--search-only) the context held the answer
+    not_checked   abstention questions: there is no answer to find
+
+The main search number is "Answer in context": the share of questions whose
+context holds the answer. It does not depend on the answer model at all.
 
 Every result is saved the moment it is ready, so a stopped run (or all keys
 used up for the day) continues where it stopped when you run the same command.
@@ -24,15 +26,15 @@ used up for the day) continues where it stopped when you run the same command.
 Run from the project folder, for example:
 
     python -m experiments.step1_triplet_rag --benchmark toy --show-memory
-    python -m experiments.step1_triplet_rag --benchmark dmr --questions 20 --radius 1
-    python -m experiments.step1_triplet_rag --benchmark longmemeval_s --questions 10
+    python -m experiments.step1_triplet_rag --benchmark dmr --questions 0 --search-only
+    python -m experiments.step1_triplet_rag --benchmark dmr --questions 0
 
 Saved in results/step1/<setting name>/:
-    records.jsonl   one line per question and method (everything, for later analysis)
-    tables.txt      the tables printed at the end
-    failures.txt    every wrong answer with its step, evidence lines, search path and memory
-    contexts.txt    every question with its context (facts found), sources (original lines)
-                    and answer, easy to read
+    records.jsonl       one line per question and method (everything, for later analysis)
+    tables.txt          the tables printed at the end
+    contexts.txt        every question: context (facts found), sources (original lines), answer
+    search_misses.txt   every question whose context did NOT hold the answer (fix these first)
+    answer_misses.txt   every question whose context held the answer but the answer was wrong
 
 See every option:  python -m experiments.step1_triplet_rag --help
 """
@@ -51,17 +53,13 @@ from harness.answer_model import AnswerModel
 from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
 from harness.judge_model import JudgeModel
-from memory.memory_text import format_turn
 from memory.plain_search import PlainSearch
 from memory.triplet_extractor import TripletExtractor
 from memory.triplet_graph import TripletGraph
 
 
-# Order of the failure steps in the tables.
-FAILURE_STEPS = ["correct", "extraction", "search", "search_partial", "answer", "unknown"]
-
-# Evidence lines saved with each record are cut to this many characters.
-EVIDENCE_LINE_MAX_CHARACTERS = 300
+# Every possible result of one question, in the order the tables show them.
+RESULT_NAMES = ["correct", "found", "answer_miss", "search_miss", "not_checked"]
 
 
 # ------------------------------------------------------------------
@@ -73,7 +71,7 @@ def parse_arguments():
     Returns:
         argparse.Namespace: The chosen settings (see each --help line).
     """
-    parser = argparse.ArgumentParser(description="Step 1: triplet graph RAG vs plain RAG, judged, through Groq.")
+    parser = argparse.ArgumentParser(description="Step 1: triplet graph RAG vs plain RAG, search measured separately.")
     parser.add_argument("--benchmark", choices=["toy", "dmr", "longmemeval_s"], default="dmr",
                         help="Which data. 'toy' = the notebook's 10-line chat. Default: dmr.")
     parser.add_argument("--split", choices=["dev", "test"], default=config.DEFAULT_SPLIT,
@@ -92,10 +90,13 @@ def parse_arguments():
                         help=f"Plain search: closest lines in the context. Default: {config.PLAIN_SEARCH_LINES}.")
     parser.add_argument("--extraction-model", choices=["helper", "main"], default=config.TRIPLET_EXTRACTION_MODEL,
                         help=f"Model that extracts triplets. Default: {config.TRIPLET_EXTRACTION_MODEL}.")
+    parser.add_argument("--search-only", action="store_true",
+                        help="Measure the search only: check whether each context holds the answer, "
+                             "and skip the answer model (fewer calls).")
     parser.add_argument("--fresh", action="store_true",
-                        help="Delete this setting's saved answers and start again (the triplet cache is kept).")
+                        help="Delete this setting's saved results and start again (the triplet cache is kept).")
     parser.add_argument("--show-memory", action="store_true",
-                        help="Print the memory, answer and verdict of every question.")
+                        help="Print the context, answer and result of every question.")
     parser.add_argument("--verbose", action="store_true", help="Print every step of extraction and search.")
     return parser.parse_args()
 
@@ -122,16 +123,19 @@ def make_run_folder(arguments):
         arguments (argparse.Namespace): From parse_arguments.
 
     Returns:
-        pathlib.Path: For example results/step1/dmr_dev_q20_k5_r1_m200_pk4_helper/
+        pathlib.Path: For example results/step1/dmr_dev_q0_k5_r1_m200_pk4_helper_search/
+            ("_search" at the end when --search-only is used).
 
     Example:
-        make_run_folder(arguments).name  ->  "dmr_dev_q20_k5_r1_m200_pk4_helper"
+        make_run_folder(arguments).name  ->  "dmr_dev_q0_k5_r1_m200_pk4_helper"
     """
     folder_name = (
         f"{arguments.benchmark}_{arguments.split}_q{arguments.questions}"
         f"_k{arguments.k}_r{arguments.radius}_m{arguments.max_fact}_pk{arguments.plain_k}"
         f"_{arguments.extraction_model}"
     )
+    if arguments.search_only:
+        folder_name = folder_name + "_search"
     run_folder = config.RESULTS_FOLDER / "step1" / folder_name
 
     if arguments.fresh and run_folder.exists():
@@ -194,7 +198,7 @@ def get_pair_question_id(question_pair):
 
 
 def group_pairs_by_conversation(question_pairs):
-    """Group the pairs by conversation, keeping the sample order (each memory is built once).
+    """Group the pairs by conversation, keeping the sample order (each graph is built once).
 
     Args:
         question_pairs (list of tuple): (conversation, question) pairs.
@@ -221,7 +225,10 @@ def group_pairs_by_conversation(question_pairs):
 # Saving and loading records (one JSON line per question and method)
 # ------------------------------------------------------------------
 def load_records(records_path):
-    """Load the records saved so far for this setting (broken lines are skipped).
+    """Load the records saved so far for this setting.
+
+    Broken lines are skipped. Records from an older version of this script (with
+    no "result") are skipped too, so those questions are simply run again.
 
     Args:
         records_path (pathlib.Path): The records.jsonl file (may not exist).
@@ -239,9 +246,12 @@ def load_records(records_path):
             if line == "":
                 continue
             try:
-                records.append(json.loads(line))
+                record = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if "result" not in record:
+                continue
+            records.append(record)
     return records
 
 
@@ -260,81 +270,49 @@ def save_record(records_path, record):
 
 
 # ------------------------------------------------------------------
-# Where did a wrong answer go wrong?
-# ------------------------------------------------------------------
-def find_failure_step(is_correct, question, memory_turn_numbers, method, turns_with_triplets):
-    """Name the step where an answer went wrong (see the top of this file).
-
-    Args:
-        is_correct (bool): The judge's verdict.
-        question (dict): The question (with evidence_turn_numbers, evidence_source).
-        memory_turn_numbers (list of int): Chat lines that were in memory.
-        method (str): "graph" or "plain".
-        turns_with_triplets (set of int): Turn numbers that gave at least one triplet.
-
-    Returns:
-        str: "correct", "extraction", "search", "search_partial", "answer" or "unknown".
-
-    Example:
-        find_failure_step(False, {"evidence_turn_numbers": [4, 5]}, [2, 4, 5], "graph", {2, 4, 5})
-        ->  "answer"   (all evidence was in memory, the answer was still wrong)
-    """
-    if is_correct:
-        return "correct"
-
-    evidence = set(question.get("evidence_turn_numbers", []))
-    if len(evidence) == 0:
-        return "unknown"
-
-    in_memory = evidence & set(memory_turn_numbers)
-
-    # When the benchmark marks only whole sessions, one evidence line in memory is enough.
-    if question.get("evidence_source") == "whole_answer_sessions":
-        evidence_complete = len(in_memory) > 0
-    else:
-        evidence_complete = in_memory == evidence
-
-    if evidence_complete:
-        return "answer"
-    if len(in_memory) > 0:
-        return "search_partial"
-    if method == "graph" and len(evidence & turns_with_triplets) == 0:
-        return "extraction"
-    return "search"
-
-
-def evidence_found_flags(question, memory_turn_numbers):
-    """Search-side measure (no model): is any / all of the evidence in memory?
-
-    Args:
-        question (dict): The question.
-        memory_turn_numbers (list of int): Chat lines in memory.
-
-    Returns:
-        tuple: (any_found, all_found); both None when no evidence is marked.
-
-    Example:
-        evidence_found_flags({"evidence_turn_numbers": [4, 5]}, [2, 4])  ->  (True, False)
-    """
-    evidence = set(question.get("evidence_turn_numbers", []))
-    if len(evidence) == 0:
-        return None, None
-    in_memory = evidence & set(memory_turn_numbers)
-    return len(in_memory) > 0, in_memory == evidence
-
-
-# ------------------------------------------------------------------
 # One question, one method
 # ------------------------------------------------------------------
-def run_one_question(tools, conversation, question, method, turns_with_triplets):
-    """Search, answer, judge and diagnose one question with one method.
+def name_the_result(answer_in_context, is_correct, search_only):
+    """Give one question its result name (see the top of this file).
+
+    Args:
+        answer_in_context (bool or None): Did the context hold the answer?
+            None for abstention questions (nothing to find).
+        is_correct (bool or None): The judge's verdict (None with --search-only).
+        search_only (bool): True if the answer model was skipped.
+
+    Returns:
+        str: "correct", "found", "answer_miss", "search_miss" or "not_checked".
+
+    Example:
+        name_the_result(True, False, False)  ->  "answer_miss"
+        name_the_result(False, None, True)   ->  "search_miss"
+    """
+    if search_only:
+        if answer_in_context is None:
+            return "not_checked"
+        if answer_in_context:
+            return "found"
+        return "search_miss"
+
+    if is_correct:
+        return "correct"
+    if answer_in_context is None:
+        return "not_checked"
+    if answer_in_context:
+        return "answer_miss"
+    return "search_miss"
+
+
+def run_one_question(tools, conversation, question, method, search_only):
+    """Search, check the context, and (unless search_only) answer and judge one question.
 
     Args:
         tools (dict): "triplet_graph", "plain_search", "answer_model", "judge_model".
         conversation (dict): The conversation.
         question (dict): The question.
         method (str): "graph" or "plain".
-        turns_with_triplets (set of int): Turn numbers that gave at least one triplet.
+        search_only (bool): True = skip the answer model and the answer judge.
 
     Returns:
         dict: The record to save.
@@ -348,30 +326,35 @@ def run_one_question(tools, conversation, question, method, turns_with_triplets)
     else:
         found = tools["plain_search"].plain_search(question["question"])
 
-    # Step 2: answer from that memory only.
-    answer_result = tools["answer_model"].answer(question, found["memory_text"])
+    # Step 2: does the context hold the answer? (abstention questions have nothing to find)
+    answer_in_context = None
+    if not question.get("is_abstention", False):
+        context_verdict = tools["judge_model"].context_has_answer(
+            question_text=question["question"],
+            correct_answer=question["answer"],
+            context_text=found["memory_text"],
+        )
+        answer_in_context = context_verdict.is_correct
 
-    # Step 3: judge.
-    verdict = tools["judge_model"].judge(
-        question_text=question["question"],
-        correct_answer=question["answer"],
-        model_answer=answer_result["final_answer"],
-        question_type=question["question_type"],
-        is_abstention=question.get("is_abstention", False),
-    )
+    # Step 3: answer from the context only, and judge the answer.
+    model_answer = ""
+    full_reply = ""
+    is_correct = None
+    error_text = ""
+    if not search_only:
+        answer_result = tools["answer_model"].answer(question, found["memory_text"])
+        model_answer = answer_result["final_answer"]
+        full_reply = answer_result["full_reply"]
+        error_text = answer_result["error"]
 
-    # Step 4: where did it go wrong (if it did)?
-    failure_step = find_failure_step(verdict.is_correct, question, found["turn_numbers"], method, turns_with_triplets)
-    any_found, all_found = evidence_found_flags(question, found["turn_numbers"])
-
-    # The evidence lines themselves, so failures.txt can show them.
-    evidence_lines = []
-    turn_by_number = {}
-    for turn in conversation["turns"]:
-        turn_by_number[turn["turn_number"]] = turn
-    for turn_number in question.get("evidence_turn_numbers", [])[:10]:
-        if turn_number in turn_by_number:
-            evidence_lines.append(format_turn(turn_by_number[turn_number])[:EVIDENCE_LINE_MAX_CHARACTERS])
+        verdict = tools["judge_model"].judge(
+            question_text=question["question"],
+            correct_answer=question["answer"],
+            model_answer=model_answer,
+            question_type=question["question_type"],
+            is_abstention=question.get("is_abstention", False),
+        )
+        is_correct = verdict.is_correct
 
     return {
         "question_id": question["question_id"],
@@ -380,26 +363,20 @@ def run_one_question(tools, conversation, question, method, turns_with_triplets)
         "question_type": question["question_type"],
         "question": question["question"],
         "correct_answer": question["answer"],
-        "model_answer": answer_result["final_answer"],
-        "is_correct": verdict.is_correct,
-        "verdict_was_unclear": verdict.verdict_was_unclear,
-        "failure_step": failure_step,
-        "evidence_found": any_found,
-        "all_evidence_found": all_found,
-        "evidence_turn_numbers": question.get("evidence_turn_numbers", []),
-        "evidence_lines": evidence_lines,
-        "memory_turn_numbers": found["turn_numbers"],
-        "memory_tokens": found["memory_tokens"],
-        "triplet_count": found["triplet_count"],
-        "trace": found["trace"],
-        "search_seconds": round(found["search_seconds"], 4),
-        "answer_seconds": round(answer_result["seconds"], 2),
-        "error": answer_result["error"],
-        "memory_stats": tools["triplet_graph"].get_stats(),
+        "answer_in_context": answer_in_context,
+        "model_answer": model_answer,
+        "is_correct": is_correct,
+        "result": name_the_result(answer_in_context, is_correct, search_only),
         "context_facts": found["context_facts"],
         "source_lines": found["source_lines"],
+        "trace": found["trace"],
+        "memory_tokens": found["memory_tokens"],
+        "triplet_count": found["triplet_count"],
+        "search_seconds": round(found["search_seconds"], 4),
+        "error": error_text,
+        "graph_stats": tools["triplet_graph"].get_stats(),
         "memory_text": found["memory_text"],
-        "full_reply": answer_result["full_reply"],
+        "full_reply": full_reply,
     }
 
 
@@ -413,17 +390,17 @@ def show_one_record(record):
         None.
     """
     tqdm.write("-" * 70)
-    tqdm.write(f"[{record['method']}] {record['question_id']} | {record['failure_step'].upper()} "
+    tqdm.write(f"[{record['method']}] {record['question_id']} | {record['result'].upper()} "
                f"| context {record['memory_tokens']} tokens")
     tqdm.write(f"Q: {record['question']}")
-    tqdm.write(f"Correct: {record['correct_answer']}")
-    tqdm.write(f"Answer : {record['model_answer']}")
+    tqdm.write(f"Correct answer: {record['correct_answer']}")
+    tqdm.write(f"Model answer  : {record['model_answer']}")
     tqdm.write("Context:")
     tqdm.write(record["memory_text"])
 
 
 # ------------------------------------------------------------------
-# Tables and the failure list
+# Tables
 # ------------------------------------------------------------------
 def percent(part, whole):
     """Write part/whole as a percentage with one decimal ("-" when whole is 0).
@@ -457,6 +434,33 @@ def records_of_method(records, method):
     return method_records
 
 
+def count_method_numbers(method_records):
+    """Count the numbers of one method for the main table.
+
+    Args:
+        method_records (list of dict): One method's records.
+
+    Returns:
+        dict: questions, checked (questions with an answer to find), in_context,
+            answered (judged), correct, total_tokens, total_search_seconds.
+    """
+    numbers = {"questions": len(method_records), "checked": 0, "in_context": 0, "answered": 0,
+               "correct": 0, "total_tokens": 0, "total_search_seconds": 0.0}
+
+    for record in method_records:
+        if record.get("answer_in_context") is not None:
+            numbers["checked"] = numbers["checked"] + 1
+            if record["answer_in_context"]:
+                numbers["in_context"] = numbers["in_context"] + 1
+        if record.get("is_correct") is not None:
+            numbers["answered"] = numbers["answered"] + 1
+            if record["is_correct"]:
+                numbers["correct"] = numbers["correct"] + 1
+        numbers["total_tokens"] = numbers["total_tokens"] + record["memory_tokens"]
+        numbers["total_search_seconds"] = numbers["total_search_seconds"] + record["search_seconds"]
+    return numbers
+
+
 def build_tables(records, methods, extraction_counts):
     """Write every result table as one text (printed and saved).
 
@@ -470,64 +474,50 @@ def build_tables(records, methods, extraction_counts):
     """
     lines = []
 
-    # Table 1: results per method.
+    # Table 1: the search number (answer in context) and the final number (correct).
     lines.append("Results per method")
-    lines.append(f"  {'Method':<8} {'Questions':>9} {'Correct':>8} {'Evidence':>10} {'All evid.':>10} {'Context':>8} {'Search':>8}")
-    lines.append(f"  {'':<8} {'':>9} {'':>8} {'in context':>10} {'in context':>10} {'tokens':>8} {'ms':>8}")
+    lines.append(f"  {'Method':<8} {'Questions':>9} {'Answer in':>10} {'Correct':>8} {'Context':>8} {'Search':>8}")
+    lines.append(f"  {'':<8} {'':>9} {'context':>10} {'':>8} {'tokens':>8} {'ms':>8}")
     for method in methods:
         method_records = records_of_method(records, method)
         if len(method_records) == 0:
             continue
-
-        correct_count = 0
-        evidence_count = 0
-        all_evidence_count = 0
-        with_evidence_count = 0
-        total_tokens = 0
-        total_seconds = 0.0
-        for record in method_records:
-            if record["is_correct"]:
-                correct_count = correct_count + 1
-            if record["evidence_found"] is not None:
-                with_evidence_count = with_evidence_count + 1
-                if record["evidence_found"]:
-                    evidence_count = evidence_count + 1
-                if record["all_evidence_found"]:
-                    all_evidence_count = all_evidence_count + 1
-            total_tokens = total_tokens + record["memory_tokens"]
-            total_seconds = total_seconds + record["search_seconds"]
-
+        numbers = count_method_numbers(method_records)
+        average_tokens = numbers["total_tokens"] / numbers["questions"]
+        average_ms = 1000 * numbers["total_search_seconds"] / numbers["questions"]
         lines.append(
-            f"  {method:<8} {len(method_records):>9} {percent(correct_count, len(method_records)):>8} "
-            f"{percent(evidence_count, with_evidence_count):>10} {percent(all_evidence_count, with_evidence_count):>10} "
-            f"{total_tokens / len(method_records):>8.0f} {1000 * total_seconds / len(method_records):>8.1f}"
+            f"  {method:<8} {numbers['questions']:>9} {percent(numbers['in_context'], numbers['checked']):>10} "
+            f"{percent(numbers['correct'], numbers['answered']):>8} {average_tokens:>8.0f} {average_ms:>8.1f}"
         )
 
-    # Table 2: where answers went wrong (the gaps to fix next).
+    # Table 2: how many questions got each result.
     lines.append("")
-    lines.append("Where answers went wrong (see failures.txt for each one)")
-    header = f"  {'Step':<16}"
+    lines.append("Result of each question (search_misses.txt and answer_misses.txt list them)")
+    header = f"  {'Result':<14}"
     for method in methods:
         header = header + f" {method:>10}"
     lines.append(header)
-    for step_name in FAILURE_STEPS:
-        row = f"  {step_name:<16}"
+    for result_name in RESULT_NAMES:
+        row = f"  {result_name:<14}"
+        row_total = 0
         for method in methods:
-            step_count = 0
+            result_count = 0
             for record in records_of_method(records, method):
-                if record["failure_step"] == step_name:
-                    step_count = step_count + 1
-            row = row + f" {step_count:>10}"
-        lines.append(row)
+                if record["result"] == result_name:
+                    result_count = result_count + 1
+            row_total = row_total + result_count
+            row = row + f" {result_count:>10}"
+        if row_total > 0:
+            lines.append(row)
 
-    # Table 3: correct per question type (only with more than one type).
+    # Table 3: answer in context per question type (only with more than one type).
     question_type_set = set()
     for record in records:
         question_type_set.add(record["question_type"])
     question_types = sorted(question_type_set)
     if len(question_types) > 1:
         lines.append("")
-        lines.append("Correct per question type")
+        lines.append("Answer in context per question type")
         header = f"  {'Question type':<28}"
         for method in methods:
             header = header + f" {method:>14}"
@@ -535,21 +525,19 @@ def build_tables(records, methods, extraction_counts):
         for question_type in question_types:
             row = f"  {question_type:<28}"
             for method in methods:
-                type_count = 0
-                correct_count = 0
+                type_records = []
                 for record in records_of_method(records, method):
                     if record["question_type"] == question_type:
-                        type_count = type_count + 1
-                        if record["is_correct"]:
-                            correct_count = correct_count + 1
-                cell = f"{percent(correct_count, type_count)} ({type_count})"
+                        type_records.append(record)
+                numbers = count_method_numbers(type_records)
+                cell = f"{percent(numbers['in_context'], numbers['checked'])} ({numbers['checked']})"
                 row = row + f" {cell:>14}"
             lines.append(row)
 
-    # Table 4: memory size per conversation = how the graph scales.
+    # Table 4: graph size per conversation.
     stats_by_conversation = {}
     for record in records:
-        stats_by_conversation[record["conversation_id"]] = record["memory_stats"]
+        stats_by_conversation[record["conversation_id"]] = record["graph_stats"]
     all_stats = list(stats_by_conversation.values())
     if len(all_stats) > 0:
         lines.append("")
@@ -572,47 +560,11 @@ def build_tables(records, methods, extraction_counts):
     return "\n".join(lines)
 
 
-def write_failures_file(records, failures_path):
-    """Write every wrong answer, grouped by the step where it went wrong, for reading by hand.
-
-    Args:
-        records (list of dict): Every saved record.
-        failures_path (pathlib.Path): Where to write failures.txt.
-
-    Returns:
-        int: How many wrong answers were written.
-    """
-    wrong_count = 0
-    with open(failures_path, "w", encoding="utf-8") as failures_file:
-        for step_name in FAILURE_STEPS:
-            if step_name == "correct":
-                continue
-
-            for record in records:
-                if record["failure_step"] != step_name:
-                    continue
-                wrong_count = wrong_count + 1
-
-                failures_file.write("=" * 70 + "\n")
-                failures_file.write(f"STEP: {step_name.upper()} | {record['method']} | {record['question_id']} "
-                                    f"| {record['question_type']}\n")
-                failures_file.write(f"Q:       {record['question']}\n")
-                failures_file.write(f"Correct: {record['correct_answer']}\n")
-                failures_file.write(f"Answer:  {record['model_answer']}\n")
-                failures_file.write(f"Evidence lines {record['evidence_turn_numbers'][:10]} | "
-                                    f"in memory: {record['memory_turn_numbers'][:30]}\n")
-                for evidence_line in record["evidence_lines"]:
-                    failures_file.write(f"  {evidence_line}\n")
-                failures_file.write("Search path:\n")
-                for trace_step, labels in record["trace"].items():
-                    failures_file.write(f"  {trace_step}: {labels[:8]}\n")
-                failures_file.write("Context:\n")
-                failures_file.write(record["memory_text"] + "\n")
-    return wrong_count
-
-
-def write_contexts_file(records, contexts_path):
-    """Write every question with its context, sources and answer, one block per question and method.
+# ------------------------------------------------------------------
+# Readable files
+# ------------------------------------------------------------------
+def write_one_block(output_file, record):
+    """Write one question's block: question, context, sources, start of the search, answers.
 
     Example block:
         QUESTION: When is the dinner?   [toy_q1 | graph | CORRECT]
@@ -620,47 +572,53 @@ def write_contexts_file(records, contexts_path):
           - dinner moved to saturday
         SOURCE (original chat lines):
           [session 1 | turn 9] user: Actually, dinner moved to Saturday.
-        ANSWER:         Saturday.
+        SEARCH START: dinner moved to saturday (0.71, turn 9)
+        ANSWER IN CONTEXT: yes
+        MODEL ANSWER:   Saturday.
         CORRECT ANSWER: Saturday (it moved from Friday).
 
     Args:
-        records (list of dict): Every saved record.
-        contexts_path (pathlib.Path): Where to write contexts.txt.
+        output_file (file): An open text file.
+        record (dict): A saved record.
 
     Returns:
         None.
     """
-    # Same question, both methods next to each other.
-    sorted_records = sorted(records, key=get_record_sort_key)
+    output_file.write("=" * 70 + "\n")
+    output_file.write(f"QUESTION: {record['question']}   "
+                      f"[{record['question_id']} | {record['method']} | {record['result'].upper()}]\n")
 
-    with open(contexts_path, "w", encoding="utf-8") as contexts_file:
-        for record in sorted_records:
-            if record["is_correct"]:
-                verdict_text = "CORRECT"
-            else:
-                verdict_text = "WRONG"
+    context_facts = record.get("context_facts", [])
+    output_file.write("CONTEXT (facts found):\n")
+    if len(context_facts) == 0:
+        output_file.write("  (none: plain search uses the lines only)\n")
+    for fact_text in context_facts:
+        output_file.write(f"  - {fact_text}\n")
 
-            contexts_file.write("=" * 70 + "\n")
-            contexts_file.write(f"QUESTION: {record['question']}   "
-                                f"[{record['question_id']} | {record['method']} | {verdict_text}]\n")
+    output_file.write("SOURCE (original chat lines):\n")
+    for source_line in record.get("source_lines", []):
+        output_file.write(f"  {source_line}\n")
 
-            context_facts = record.get("context_facts", [])
-            contexts_file.write("CONTEXT (facts found):\n")
-            if len(context_facts) == 0:
-                contexts_file.write("  (none: plain search uses the lines only)\n")
-            for fact_text in context_facts:
-                contexts_file.write(f"  - {fact_text}\n")
+    # Where the search started (graph: start triplets; plain: closest lines).
+    start_labels = record["trace"].get("start", record["trace"].get("closest", []))
+    output_file.write(f"SEARCH START: {'; '.join(start_labels)}\n")
 
-            contexts_file.write("SOURCE (original chat lines):\n")
-            for source_line in record.get("source_lines", []):
-                contexts_file.write(f"  {source_line}\n")
+    answer_in_context = record.get("answer_in_context")
+    if answer_in_context is None:
+        answer_in_context_text = "not checked"
+    elif answer_in_context:
+        answer_in_context_text = "yes"
+    else:
+        answer_in_context_text = "no"
+    output_file.write(f"ANSWER IN CONTEXT: {answer_in_context_text}\n")
 
-            contexts_file.write(f"ANSWER:         {record['model_answer']}\n")
-            contexts_file.write(f"CORRECT ANSWER: {record['correct_answer']}\n")
+    if record.get("is_correct") is not None:
+        output_file.write(f"MODEL ANSWER:   {record['model_answer']}\n")
+    output_file.write(f"CORRECT ANSWER: {record['correct_answer']}\n")
 
 
 def get_record_sort_key(record):
-    """Sort key for contexts.txt: by question, then by method.
+    """Sort key for the readable files: by question, then by method.
 
     Args:
         record (dict): A saved record.
@@ -671,24 +629,56 @@ def get_record_sort_key(record):
     return (record["question_id"], record["method"])
 
 
-def running_accuracy_text(records, methods):
-    """Short text for the progress bar, for example "graph 80.0% | plain 75.0%".
+def write_readable_files(records, run_folder):
+    """Write contexts.txt (every question), search_misses.txt and answer_misses.txt.
+
+    Args:
+        records (list of dict): Every saved record.
+        run_folder (pathlib.Path): This setting's results folder.
+
+    Returns:
+        dict: How many blocks each file got, for example {"search_misses.txt": 26, ...}.
+    """
+    sorted_records = sorted(records, key=get_record_sort_key)
+
+    # Which results go into which file (None = every record).
+    file_rules = [
+        ("contexts.txt", None),
+        ("search_misses.txt", "search_miss"),
+        ("answer_misses.txt", "answer_miss"),
+    ]
+
+    block_counts = {}
+    for file_name, wanted_result in file_rules:
+        block_count = 0
+        with open(run_folder / file_name, "w", encoding="utf-8") as output_file:
+            for record in sorted_records:
+                if wanted_result is not None and record["result"] != wanted_result:
+                    continue
+                write_one_block(output_file, record)
+                block_count = block_count + 1
+        block_counts[file_name] = block_count
+    return block_counts
+
+
+def running_progress_text(records, methods, search_only):
+    """Short text for the progress bar, for example "graph 73.0% in ctx | plain 71.0% in ctx".
 
     Args:
         records (list of dict): Records so far.
         methods (list of str): The methods.
+        search_only (bool): Show only "answer in context" (True) or also "correct" (False).
 
     Returns:
         str: The text.
     """
     parts = []
     for method in methods:
-        method_records = records_of_method(records, method)
-        correct_count = 0
-        for record in method_records:
-            if record["is_correct"]:
-                correct_count = correct_count + 1
-        parts.append(f"{method} {percent(correct_count, len(method_records))}")
+        numbers = count_method_numbers(records_of_method(records, method))
+        text = f"{method} {percent(numbers['in_context'], numbers['checked'])} in ctx"
+        if not search_only:
+            text = text + f", {percent(numbers['correct'], numbers['answered'])} right"
+        parts.append(text)
     return " | ".join(parts)
 
 
@@ -696,7 +686,7 @@ def running_accuracy_text(records, methods):
 # Main
 # ------------------------------------------------------------------
 def main():
-    """Run every question with every method, then print and save the tables and failures.
+    """Run every question with every method, then print and save the tables and readable files.
 
     Returns:
         None.
@@ -706,8 +696,12 @@ def main():
     run_folder = make_run_folder(arguments)
     records_path = run_folder / "records.jsonl"
 
+    if arguments.search_only:
+        mode_text = "search only"
+    else:
+        mode_text = "search + answer"
     print("=" * 70)
-    print(f"Step 1 | triplet graph RAG | {arguments.benchmark} {arguments.split} | methods: {', '.join(arguments.methods)}")
+    print(f"Step 1 | {arguments.benchmark} {arguments.split} | methods: {', '.join(arguments.methods)} | {mode_text}")
     print(f"graph: k {arguments.k} | radius {arguments.radius} | max_fact {arguments.max_fact} "
           f"| plain: k {arguments.plain_k} | extraction: {arguments.extraction_model}")
     print(f"Saving to {config.show_path(run_folder)}/")
@@ -756,21 +750,17 @@ def main():
             if len(pending_questions) == 0:
                 continue
 
-            # Build this conversation's memory (triplets come from the cache when possible).
+            # Build this conversation's graph (triplets come from the cache when possible).
             triplets = triplet_extractor.extract_from_conversation(conversation)
             tools["triplet_graph"] = TripletGraph(conversation, triplets, verbose=arguments.verbose)
             tools["plain_search"] = PlainSearch(conversation)
-
-            turns_with_triplets = set()
-            for triplet in triplets:
-                turns_with_triplets.add(triplet["turn_number"])
 
             for question in pending_questions:
                 for method in arguments.methods:
                     if (question["question_id"], method) in done_keys:
                         continue
 
-                    record = run_one_question(tools, conversation, question, method, turns_with_triplets)
+                    record = run_one_question(tools, conversation, question, method, arguments.search_only)
                     save_record(records_path, record)
                     records.append(record)
                     done_keys.add((question["question_id"], method))
@@ -779,7 +769,7 @@ def main():
                         show_one_record(record)
 
                 progress_bar.update(1)
-                progress_bar.set_postfix_str(running_accuracy_text(records, arguments.methods))
+                progress_bar.set_postfix_str(running_progress_text(records, arguments.methods, arguments.search_only))
 
     except AllKeysUsedUpError as error:
         stop_message = f"{error}\nProgress saved; rerun the same command tomorrow to continue."
@@ -787,7 +777,7 @@ def main():
         stop_message = "Stopped by you (Ctrl+C). Progress saved; rerun the same command to continue."
     progress_bar.close()
 
-    # Step 4: tables and the failure list.
+    # Step 4: tables and the readable files.
     tables_text = build_tables(records, arguments.methods, triplet_extractor.get_counts())
     print()
     print("=" * 70)
@@ -797,11 +787,11 @@ def main():
 
     with open(run_folder / "tables.txt", "w", encoding="utf-8") as tables_file:
         tables_file.write(tables_text + "\n")
-    wrong_count = write_failures_file(records, run_folder / "failures.txt")
-    write_contexts_file(records, run_folder / "contexts.txt")
+    block_counts = write_readable_files(records, run_folder)
 
-    print(f"Saved: {config.show_path(run_folder)}/ (records.jsonl, tables.txt, contexts.txt, "
-          f"failures.txt: {wrong_count} wrong answers)")
+    print(f"Saved in {config.show_path(run_folder)}/: records.jsonl, tables.txt, contexts.txt, "
+          f"search_misses.txt ({block_counts['search_misses.txt']}), "
+          f"answer_misses.txt ({block_counts['answer_misses.txt']})")
     if stop_message != "":
         print()
         print(stop_message)

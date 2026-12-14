@@ -81,9 +81,19 @@ python -m experiments.step1_triplet_rag \
     --questions 10
 ```
 
+Measure only the search (does the context hold the answer?), with no answer model:
+
+```bash
+python -m experiments.step1_triplet_rag \
+    --benchmark dmr \
+    --questions 0 \
+    --search-only
+```
+
 Results go to `results/step1/<setting name>/`: `records.jsonl`, `tables.txt`,
-`contexts.txt` (question, context, source lines and answer for every question) and
-`failures.txt` (every wrong answer with its step, evidence lines, search path and context).
+`contexts.txt` (question, context, source lines and answer for every question),
+`search_misses.txt` (the context did NOT hold the answer: fix these first) and
+`answer_misses.txt` (the context held the answer, but the answer was wrong).
 
 ## Progress
 

@@ -99,6 +99,17 @@ ABSTENTION_PROMPT_TEMPLATE = (
     "\n\nDoes the model correctly identify the question as unanswerable? Answer yes or no only."
 )
 
+# Context check (not an official LongMemEval prompt; our own, same yes/no style):
+# does the context found by a search hold the correct answer? This measures the
+# SEARCH only, separately from whether the answer model then answers correctly.
+CONTEXT_CHECK_PROMPT_TEMPLATE = (
+    "I will give you a question, its correct answer, and a context that a search found in a "
+    "past conversation. Please answer yes if the context contains the information needed to "
+    "give the correct answer (it may be written in other words). Otherwise, answer no."
+    "\n\nQuestion: {question}\n\nCorrect Answer: {correct_answer}\n\nContext:\n{context}"
+    "\n\nDoes the context contain the correct answer? Answer yes or no only."
+)
+
 # Which prompt each LongMemEval question type uses. Every type not listed here
 # (for example all LoCoMo types) uses the normal prompt.
 PROMPT_NAME_PER_QUESTION_TYPE = {
@@ -348,6 +359,70 @@ class JudgeModel:
             seconds_taken=time.time() - start_time,
         )
         return verdict
+
+
+    def context_has_answer(self, question_text, correct_answer, context_text):
+        """Decide whether a search's context holds the correct answer (a check of the search only).
+
+        An empty context is "no" without asking the judge (this saves a Groq call).
+
+        Args:
+            question_text (str): The benchmark question.
+            correct_answer (str): The benchmark's correct answer.
+            context_text (str): The context the search found ("" if nothing).
+
+        Returns:
+            JudgeVerdict: is_correct = True if the context holds the answer.
+                prompt_name is "context_check" (or "skipped" for an empty context).
+
+        Raises:
+            AllKeysUsedUpError: If every Groq key is used up for the judge model.
+
+        Example:
+            verdict = judge_model.context_has_answer("When is the dinner?", "Saturday",
+                                                     "[turn 9] user: Actually, dinner moved to Saturday.")
+            verdict.is_correct  ->  True
+        """
+        # An empty context cannot hold the answer; no judge call is needed.
+        if context_text.strip() == "":
+            return JudgeVerdict(
+                is_correct=False,
+                prompt_name="skipped",
+                judge_reply="(no judge call: the context was empty)",
+                verdict_was_unclear=False,
+                prompt_tokens=0,
+                completion_tokens=0,
+                seconds_taken=0.0,
+            )
+
+        prompt_text = CONTEXT_CHECK_PROMPT_TEMPLATE.format(
+            question=question_text,
+            correct_answer=correct_answer,
+            context=context_text,
+        )
+        messages = make_messages(JUDGE_SYSTEM_PROMPT, prompt_text)
+
+        # Ask the judge (counted under its own role "context").
+        start_time = time.time()
+        reply = self.groq_client.ask(
+            messages=messages,
+            model_name=self.model_name,
+            role="context",
+            temperature=config.JUDGE_MODEL_TEMPERATURE,
+            max_output_tokens=config.JUDGE_MODEL_MAX_OUTPUT_TOKENS,
+            extra_settings=config.JUDGE_MODEL_EXTRA_SETTINGS,
+        )
+
+        has_answer, verdict_was_unclear = read_verdict(reply.text)
+        return JudgeVerdict(
+            is_correct=has_answer,
+            prompt_name="context_check",
+            judge_reply=reply.text.strip()[:SAVED_REPLY_MAX_CHARACTERS],
+            verdict_was_unclear=verdict_was_unclear,
+            prompt_tokens=reply.prompt_tokens,
+            completion_tokens=reply.completion_tokens,
+            seconds_taken=time.time() - start_time,
+        )
 
 
 # ------------------------------------------------------------------
