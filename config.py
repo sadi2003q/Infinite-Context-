@@ -158,6 +158,10 @@ TRIPLET_MODEL = "helper"
 # "json_schema" or "json_mode".
 TRIPLET_OUTPUT_METHOD = "function_calling"
 
+# The most tokens one triplet reply may use. It must be set: without it Groq counts
+# the model's largest possible reply against the per-minute token limit.
+TRIPLET_MAX_OUTPUT_TOKENS = 1024
+
 # The previous lines shown with each line, only to understand "he", "she", "it"
 # (the notebook: conversation[max(0, i-3):i]).
 TRIPLET_PREVIOUS_LINES = 3

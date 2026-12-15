@@ -424,6 +424,9 @@ class GroqClient:
 
         # Counters for the results tables, kept separately for "main" and "helper".
         self.usage_per_role = {}
+
+        # Groq's own text of the first limit message is shown once (see ask_with_format).
+        self.limit_message_shown = False
         self.number_of_key_switches = 0
         self.total_seconds_waited = 0.0
 
@@ -879,6 +882,11 @@ class GroqClient:
 
             # Limit reached (daily or per-minute).
             except groq.RateLimitError as error:
+                # Show Groq's own message once per run, so the reason can be read.
+                if not self.limit_message_shown:
+                    self.limit_message_shown = True
+                    groq_text = str(error).replace("\n", " ")[:GROQ_ERROR_TEXT_MAX_CHARACTERS]
+                    tqdm.write(f"    [keys] first limit message from Groq: {groq_text}")
                 waits_on_this_key = self.handle_limit_error(
                     model_name, str(error), read_retry_after_header(error), waits_on_this_key
                 )
@@ -989,7 +997,7 @@ class GroqClient:
 
     # -------------------------------------------------- LangChain structured output
     def ask_with_format(self, prompt_text, output_format, model_name, role, temperature,
-                        extra_settings, output_method):
+                        extra_settings, output_method, max_output_tokens):
         """Ask a model for an answer in a fixed format, with LangChain's structured output.
 
         This is the notebook's llm.with_structured_output(TripletList), but every
@@ -1007,6 +1015,9 @@ class GroqClient:
             extra_settings (dict): Extra ChatGroq settings, for example
                 {"reasoning_effort": "low"}. Use {} for none.
             output_method (str): "function_calling", "json_schema" or "json_mode".
+            max_output_tokens (int): The most tokens the reply may use. Must be set:
+                without it Groq counts the model's largest possible reply against the
+                per-minute token limit, and every key is refused at once.
 
         Returns:
             pydantic object or None: The answer in the given format, or None when the
@@ -1018,7 +1029,7 @@ class GroqClient:
 
         Example:
             result = groq_client.ask_with_format("Extract facts from ...", TripletList,
-                                                 "openai/gpt-oss-20b", "triplets", 0.0, {}, "function_calling")
+                                                 "openai/gpt-oss-20b", "triplets", 0.0, {}, "function_calling", 1024)
             result.triplet_list  ->  [Triplet(subject="Karim", relation="allergic to", object="peanuts")]
         """
         from langchain_groq import ChatGroq
@@ -1042,6 +1053,7 @@ class GroqClient:
                 model=model_name,
                 api_key=self.api_keys[key_position],
                 temperature=temperature,
+                max_tokens=max_output_tokens,
                 max_retries=0,
                 timeout=config.REQUEST_TIMEOUT_SECONDS,
                 **extra_settings,

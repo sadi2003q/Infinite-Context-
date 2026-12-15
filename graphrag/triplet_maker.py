@@ -131,6 +131,7 @@ def make_triplets(groq_client, conversation_lines, conversation_id, model_choice
             temperature=temperature,
             extra_settings=extra_settings,
             output_method=config.TRIPLET_OUTPUT_METHOD,
+            max_output_tokens=config.TRIPLET_MAX_OUTPUT_TOKENS,
         )
 
         # A reply that did not fit the format gives no facts for this line.

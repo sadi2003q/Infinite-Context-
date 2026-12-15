@@ -2,7 +2,7 @@
 # Conda environment for the graph RAG harness
 #
 # Create it (first time):     conda env create -f environment.yml
-# Update it (new library):    conda env update -f environment.yml --prune
+# Update it (new library):    conda env update -f environment.yml   (no --prune: other branches share this environment)
 # Turn it on:                 conda activate memory-harness
 # ------------------------------------------------------------------
 

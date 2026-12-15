@@ -34,7 +34,7 @@ results/                           saved triplets, graph pictures and run result
 ## Setup
 
 ```bash
-conda env update -f environment.yml --prune
+conda env update -f environment.yml
 conda activate memory-harness
 ```
 
