@@ -13,16 +13,15 @@ How to use it:
 
     clean_facts(facts)                 # changes the names inside facts
     g = build_graph(facts)
-    draw_graph(g, "results/graph_pictures/toy.png")
+    draw_graph(g)                                     # in a notebook: shows below the cell
+    draw_graph(g, "results/graph_pictures/toy.png")   # also saves the picture
 """
 
-import matplotlib
+import sys
+from pathlib import Path
 
-# "Agg" draws into a file instead of a window, so it works from the terminal and on a server.
-matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt  # noqa: E402  (must come after matplotlib.use)
-import networkx as ns  # noqa: E402
+import matplotlib.pyplot as plt
+import networkx as ns
 
 sub = "subject"
 relation = "relation"
@@ -94,23 +93,24 @@ def build_graph(facts):
     return g
 
 
-def draw_graph(g, save_path):
-    """Draw the graph and save it as a picture (the notebook's drawing cell, saved instead of shown).
+def draw_graph(g, save_path=None):
+    """Draw the graph (the notebook's drawing cell).
+
+    In a notebook the picture shows below the cell, like plt.show().
+    From the terminal (run.py) nothing pops up; the picture is only saved.
 
     Args:
         g (networkx.MultiDiGraph): The graph.
-        save_path (str or pathlib.Path): Where to save the PNG picture. Its folder is made if needed.
+        save_path (str or pathlib.Path or None): Where to save the PNG picture, or None
+            to not save it. Its folder is made if needed.
 
     Returns:
         None.
 
     Example:
-        draw_graph(g, "results/graph_pictures/toy.png")
+        draw_graph(g)                                     # notebook: shows it
+        draw_graph(g, "results/graph_pictures/toy.png")   # also saves it
     """
-    from pathlib import Path
-
-    Path(save_path).parent.mkdir(parents=True, exist_ok=True)
-
     plt.figure(figsize=(12, 8))
     position = ns.spring_layout(g, seed=43, k=1.5)
     ns.draw_networkx(
@@ -118,10 +118,19 @@ def draw_graph(g, save_path):
         with_labels=True,
         node_color="lightblue",
         node_size=2000,
-        font_size=8,
+        font_size=8
     )
 
     labels = {(a, b): d["relation"] for a, b, d in g.edges(data=True)}
     ns.draw_networkx_edge_labels(g, position, edge_labels=labels, font_size=8)
-    plt.savefig(save_path)
-    plt.close()
+
+    # Save the picture, if a path is given.
+    if save_path is not None:
+        Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+        plt.savefig(save_path)
+
+    # In a notebook (Jupyter or VS Code), show it below the cell; from the terminal, just close it.
+    if "ipykernel" in sys.modules:
+        plt.show()
+    else:
+        plt.close()
