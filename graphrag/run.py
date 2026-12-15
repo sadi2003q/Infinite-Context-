@@ -33,6 +33,10 @@ from harness.groq_client import AllKeysUsedUpError
 from harness.groq_client import GroqClient
 from harness.judge_model import JudgeModel
 
+from data.toy.toy import load_toy
+from data.dmr.dmr import load_dmr
+from data.longmemeval.longmemeval import load_longmemeval
+
 
 def parse_arguments():
     """Read the terminal arguments (defaults come from config.py)."""
@@ -58,33 +62,38 @@ def load_questions(arguments):
     Returns:
         list of tuple: (conversation, question), grouped so each chat's questions come together.
     """
-    if arguments.benchmark == "toy":
-        from data.toy.toy import load_toy
-        conversations = load_toy()
-    elif arguments.benchmark == "dmr":
-        from data.dmr.dmr import load_dmr
-        conversations = load_dmr(arguments.split)
-    else:
-        from data.longmemeval.longmemeval import load_longmemeval
-        conversations = load_longmemeval(arguments.split)
+    if arguments.benchmark == "toy":  conversations = load_toy()
+    elif arguments.benchmark == "dmr": conversations = load_dmr(arguments.split)
+    else: conversations = load_longmemeval(arguments.split)
 
     # Every question, sorted by id, shuffled with the fixed seed, then cut to --questions.
     pairs = []
     for conversation in conversations:
         for question in conversation["questions"]:
-            pairs.append((conversation, question))
+            pairs.append((
+                conversation, 
+                question
+            ))
     pairs.sort(key=lambda pair: pair[1]["question_id"])
+    
     random.Random(config.RANDOM_SEED).shuffle(pairs)
     if arguments.questions > 0:
         pairs = pairs[: arguments.questions]
 
     # Questions of the same chat next to each other, so each graph is built once.
     pairs.sort(key=lambda pair: pair[0]["conversation_id"])
+
     return pairs
 
 
 def build_memory(groq_client, conversation, arguments):
-    """Triplets -> clean -> graph -> vectors, for one chat (the notebook's cells in order)."""
+    """
+        Triplets 
+        -> clean 
+        -> graph 
+        -> vectors, 
+        for one chat (the notebook's cells in order).
+    """
     # The chat as lines, like the notebook's `conversation` list.
     conversation_lines = []
     skip_nodes = {"user"}
@@ -96,6 +105,8 @@ def build_memory(groq_client, conversation, arguments):
         groq_client, conversation_lines, conversation["conversation_id"], arguments.triplet_model
     )
     clean_facts(facts)
+
+    
     g = build_graph(facts)
     if arguments.draw:
         draw_graph(g, config.GRAPH_PICTURES_FOLDER / f"{conversation['conversation_id']}.png")
