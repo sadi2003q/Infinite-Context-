@@ -131,6 +131,16 @@ LONGMEMEVAL_S_DOWNLOAD_URL = (
 LONGMEMEVAL_FOLDER = DATA_FOLDER / "longmemeval"
 LONGMEMEVAL_S_RAW_FILE = LONGMEMEVAL_FOLDER / "raw_longmemeval_s_cleaned.json"
 
+# LoCoMo: 10 long chats between two people (about 600 lines each), each with
+# about 200 questions. Licence: CC BY-NC 4.0.
+LOCOMO_DOWNLOAD_URL = "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json"
+LOCOMO_FOLDER = DATA_FOLDER / "locomo"
+LOCOMO_RAW_FILE = LOCOMO_FOLDER / "raw_locomo10.json"
+
+# Category 5 ("adversarial") questions have no answer in the chat; most papers
+# leave them out, and so do we.
+LOCOMO_SKIP_ADVERSARIAL = True
+
 # Share of each LongMemEval question type that goes to development (used only
 # when data/longmemeval/longmemeval_s_split_ids.json is missing; that file keeps
 # the same split as the main project).

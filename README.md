@@ -16,6 +16,7 @@ facts), and the answer model reads each fact with its source line.
 config.py                          all default settings
 data/dmr/dmr.py                    load_dmr(split): downloads if missing, formats, returns DMR
 data/longmemeval/longmemeval.py    load_longmemeval(split): the same for LongMemEval-S
+data/locomo/locomo.py              load_locomo(split): the same for LoCoMo (3 dev / 7 test chats)
 data/toy/toy.py                    load_toy(): the notebook's 10-line chat
 harness/groq_client.py             every Groq call, with automatic key switching
 harness/judge_model.py             the judge: is the answer correct? is the answer in the context?
@@ -26,6 +27,7 @@ graphrag/graph_search.py           search_fact, expend
 graphrag/llm_call.py               ask_llm, graph_rag, plain_rag
 graphrag/run.py                    the running file (minimal)
 graphrag/run_log.py                after the search: judge checks, saving, tables, readable files
+graphrag/run.ipynb                 LoCoMo, step by step: run one cell, look at the result, go on
 results/                           saved triplets, graph pictures and run results (not committed)
 ```
 
@@ -43,7 +45,12 @@ GROQ_API_KEY_1=...
 GROQ_API_KEY_2=...
 ```
 
-## Run
+## Run step by step (notebook, LoCoMo)
+
+Open `graphrag/run.ipynb` (Jupyter or VS Code, kernel = the `memory-harness` environment)
+and run the cells from top to bottom. The Settings cell holds every number.
+
+## Run from the terminal
 
 ```bash
 # The notebook's toy chat, saving graph pictures
