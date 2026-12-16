@@ -99,6 +99,20 @@ ABSTENTION_PROMPT_TEMPLATE = (
     "\n\nDoes the model correctly identify the question as unanswerable? Answer yes or no only."
 )
 
+# Lenient prompt for LoCoMo, in the spirit of LoCoMo's own judge:
+# a differently worded or longer answer is fine if it names the same thing.
+LOCOMO_PROMPT_TEMPLATE = (
+    "I will give you a question, a correct answer, and a response from a model. "
+    "Answer yes if the response talks about the same thing as the correct answer, even if it "
+    "uses other words, is longer, or gives extra details. "
+    "For dates and times, answer yes if the response points to the same day or time period, "
+    "even in another format (for example '7 May 2023' and 'the day before 8 May 2023'). "
+    "For lists, answer yes if the response contains most of the items and nothing wrong. "
+    "Answer no if the response gives a different answer, says it does not know, or misses the main point."
+    "\n\nQuestion: {question}\n\nCorrect Answer: {correct_answer}\n\nModel Response: {model_answer}"
+    "\n\nIs the model response correct? Answer yes or no only."
+)
+
 # Context check (not an official LongMemEval prompt; our own, same yes/no style):
 # does the context found by a search hold the correct answer? This measures the
 # SEARCH only, separately from whether the answer model then answers correctly.
@@ -124,7 +138,12 @@ PROMPT_TEMPLATE_PER_NAME = {
     "knowledge_update": KNOWLEDGE_UPDATE_PROMPT_TEMPLATE,
     "preference": PREFERENCE_PROMPT_TEMPLATE,
     "abstention": ABSTENTION_PROMPT_TEMPLATE,
+    "locomo": LOCOMO_PROMPT_TEMPLATE,
 }
+
+# The LoCoMo question types. They use the lenient prompt only when asked
+# (JudgeModel(..., lenient_locomo=True)), so the normal runs keep the strict prompt.
+LOCOMO_QUESTION_TYPES = ["single_hop", "multi_hop", "temporal", "open_domain"]
 
 # The judge's reply is cut to this many characters before it is saved,
 # so a long reply does not fill up the results file.
@@ -168,7 +187,7 @@ class JudgeVerdict:
 # ------------------------------------------------------------------
 # Small helpers
 # ------------------------------------------------------------------
-def choose_prompt_name(question_type, is_abstention):
+def choose_prompt_name(question_type, is_abstention, lenient_locomo=False):
     """Choose which judge prompt to use for one question.
 
     Args:
@@ -176,20 +195,26 @@ def choose_prompt_name(question_type, is_abstention):
             (for example "temporal-reasoning" or "multi_hop").
         is_abstention (bool): True if the question has no answer in the history.
             Abstention questions always use the abstention prompt.
+        lenient_locomo (bool): True = LoCoMo questions use the lenient "locomo" prompt.
+            Default False (the strict "normal" prompt).
 
     Returns:
-        str: One of "normal", "temporal", "knowledge_update", "preference", "abstention".
+        str: One of "normal", "temporal", "knowledge_update", "preference", "abstention", "locomo".
 
     Example:
         choose_prompt_name("temporal-reasoning", False)  ->  "temporal"
         choose_prompt_name("multi-session", True)        ->  "abstention"
         choose_prompt_name("single_hop", False)          ->  "normal"   (a LoCoMo type)
+        choose_prompt_name("single_hop", False, True)    ->  "locomo"   (lenient)
     """
     if is_abstention:
         return "abstention"
 
     if question_type in PROMPT_NAME_PER_QUESTION_TYPE:
         return PROMPT_NAME_PER_QUESTION_TYPE[question_type]
+
+    if lenient_locomo and question_type in LOCOMO_QUESTION_TYPES:
+        return "locomo"
 
     return "normal"
 
@@ -279,19 +304,23 @@ class JudgeModel:
         verdict.is_correct  ->  True
     """
 
-    def __init__(self, groq_client, model_name=config.JUDGE_MODEL_NAME):
+    def __init__(self, groq_client, model_name=config.JUDGE_MODEL_NAME, lenient_locomo=False):
         """Get ready to judge answers.
 
         Args:
             groq_client (GroqClient): A ready client.
             model_name (str): The judge model's Groq name. Default: config.JUDGE_MODEL_NAME.
                 Keep it the same for every method, so scores can be compared.
+            lenient_locomo (bool): True = grade LoCoMo answers with the lenient prompt
+                (like LoCoMo's own judge). Default False: the strict prompt.
 
         Example:
-            JudgeModel(groq_client)
+            JudgeModel(groq_client)                        # strict
+            JudgeModel(groq_client, lenient_locomo=True)   # lenient for LoCoMo
         """
         self.groq_client = groq_client
         self.model_name = model_name
+        self.lenient_locomo = lenient_locomo
 
     def judge(self, question_text, correct_answer, model_answer, question_type, is_abstention):
         """Decide whether one answer is correct.
@@ -331,7 +360,7 @@ class JudgeModel:
             return verdict
 
         # Build the prompt for this kind of question.
-        prompt_name = choose_prompt_name(question_type, is_abstention)
+        prompt_name = choose_prompt_name(question_type, is_abstention, self.lenient_locomo)
         prompt_text = build_judge_prompt(prompt_name, question_text, correct_answer, model_answer)
         messages = make_messages(JUDGE_SYSTEM_PROMPT, prompt_text)
 
