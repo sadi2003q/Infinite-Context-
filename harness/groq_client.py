@@ -139,12 +139,39 @@ def read_key_number(variable_name):
     return int(number_part)
 
 
+def find_keys_in_text(text):
+    """Find every "GROQ_API_KEY_<number>=<key>" in a piece of text.
+
+    It works whether the pairs are on separate lines or were joined into one line
+    (some secret boxes, like Kaggle's, can turn line breaks into spaces).
+
+    Args:
+        text (str): Any text, for example the whole .env file.
+
+    Returns:
+        list of tuple: (key_number, key_value) pairs, in the order they were found.
+
+    Example:
+        find_keys_in_text("GROQ_API_KEY_1=abc GROQ_API_KEY_2=def")  ->  [(1, "abc"), (2, "def")]
+    """
+    pattern = re.escape(config.GROQ_API_KEY_PREFIX) + r"(\d+)\s*=\s*[\"']?([^\s\"',]+)"
+    found_pairs = []
+    for match in re.finditer(pattern, text):
+        key_number = int(match.group(1))
+        key_value = match.group(2)
+        found_pairs.append((key_number, key_value))
+    return found_pairs
+
+
 def load_api_keys():
-    """Read every GROQ_API_KEY_<number> line from the .env file, sorted by number.
+    """Read every GROQ_API_KEY_<number> key from the .env file and the environment, sorted by number.
 
     The .env file is loaded into the environment first, so a key set directly in
     the terminal environment is also found. Lines with an empty value are skipped.
-    Gaps in the numbers (for example no key 5) are fine.
+    Gaps in the numbers (for example no key 5) are fine. If several keys were
+    joined into one value (line breaks lost, as can happen with a Kaggle secret),
+    they are split apart again. The environment variable GROQ_ENV may also hold
+    the whole text of a .env file.
 
     Args:
         None. Reads config.ENV_FILE_PATH and the environment variables.
@@ -162,20 +189,24 @@ def load_api_keys():
     # Step 1: load the .env file into the environment variables.
     env_file_found = load_dotenv(config.ENV_FILE_PATH)
 
-    # Step 2: collect every variable named GROQ_API_KEY_<number> that has a value.
-    numbered_keys = []
+    # Step 2: write every key variable back as text ("NAME=value"), plus GROQ_ENV if set,
+    # so one search can find all keys, even ones that were joined into one value.
+    all_key_text = ""
     for variable_name in os.environ:
-        key_number = read_key_number(variable_name)
-        if key_number is None:
-            continue
+        if read_key_number(variable_name) is not None:
+            all_key_text += f"{variable_name}={os.environ[variable_name]}\n"
+    all_key_text += os.environ.get("GROQ_ENV", "")
 
-        key_value = os.environ[variable_name].strip()
-        if key_value == "":
+    # Step 3: collect the keys; if a number appears twice, keep the first one found.
+    numbered_keys = []
+    numbers_seen = set()
+    for key_number, key_value in find_keys_in_text(all_key_text):
+        if key_number in numbers_seen:
             continue
-
+        numbers_seen.add(key_number)
         numbered_keys.append((key_number, key_value))
 
-    # Step 3: sort by number, so key 1 is used first, then key 2, and so on.
+    # Sort by number, so key 1 is used first, then key 2, and so on.
     numbered_keys.sort()
 
     key_numbers = []
