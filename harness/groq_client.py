@@ -371,6 +371,9 @@ class GroqClient:
         key_numbers (list of int): The key numbers from .env, used for printing.
         number_of_keys (int): How many keys there are.
         show_messages (bool): Whether key switches and waits are printed.
+        show_per_minute_messages (bool): Whether the short per-minute limit
+            messages are printed too (switching to a cooled key, short waits).
+            Read from config.SHOW_PER_MINUTE_KEY_MESSAGES; False if it is not set.
         current_key_position_per_model (dict): Model name mapped to the position
             (counting from 0) of the key it uses now.
         used_up_key_positions_per_model (dict): Model name mapped to the set of key
@@ -409,6 +412,11 @@ class GroqClient:
         self.number_of_keys = len(api_keys)
         self.show_messages = show_messages
 
+        # Per-minute limits happen all the time and are handled by themselves,
+        # so their messages are hidden unless config.py turns them on with
+        # SHOW_PER_MINUTE_KEY_MESSAGES = True. Daily limits are always shown.
+        self.show_per_minute_messages = getattr(config, "SHOW_PER_MINUTE_KEY_MESSAGES", False)
+
         # For each model: which key it uses now, and which keys are used up today.
         # Key positions start at 0 inside the code (position 0 = the first key).
         self.current_key_position_per_model = {}
@@ -446,6 +454,21 @@ class GroqClient:
         """
         if self.show_messages:
             tqdm.write(message)
+
+    def print_per_minute_message(self, message):
+        """Print a message about a per-minute limit, only if those are turned on.
+
+        Per-minute limits are short and handled by themselves, so by default they
+        are not printed (see show_per_minute_messages).
+
+        Args:
+            message (str): The text to print.
+
+        Returns:
+            None.
+        """
+        if self.show_per_minute_messages:
+            self.print_message(message)
 
     def key_label(self, key_position):
         """Return a label for a key that is safe to print, like "key 7 of 29".
@@ -503,17 +526,23 @@ class GroqClient:
             self.per_minute_hits_per_model[model_name] = {}
         return self.current_key_position_per_model[model_name]
 
-    def wait(self, seconds, reason):
+    def wait(self, seconds, reason, is_per_minute_limit=False):
         """Wait some seconds, print why, and add the time to total_seconds_waited.
 
         Args:
             seconds (float): How long to wait. Must be 0 or more.
             reason (str): A short reason shown in the message.
+            is_per_minute_limit (bool): True when the wait is for a per-minute limit.
+                Its message is then hidden unless per-minute messages are turned on.
 
         Returns:
             None.
         """
-        self.print_message(f"    [keys] {reason}; waiting {seconds:.1f} s")
+        message = f"    [keys] {reason}; waiting {seconds:.1f} s"
+        if is_per_minute_limit:
+            self.print_per_minute_message(message)
+        else:
+            self.print_message(message)
         time.sleep(seconds)
         self.total_seconds_waited = self.total_seconds_waited + seconds
 
@@ -562,7 +591,9 @@ class GroqClient:
     def switch_to_key(self, model_name, new_position, reason):
         """Move a model to another key, count the switch and print one line.
 
-        Nothing happens if the model already uses that key.
+        Nothing happens if the model already uses that key. The line is printed only
+        when per-minute messages are turned on, because this switch is used for
+        keys that are cooling down after a per-minute limit.
 
         Args:
             model_name (str): The Groq model name. get_current_key_position must have
@@ -582,7 +613,7 @@ class GroqClient:
             return
         self.current_key_position_per_model[model_name] = new_position
         self.number_of_key_switches = self.number_of_key_switches + 1
-        self.print_message(f"    [keys] {reason}; switched to {self.key_label(new_position)}")
+        self.print_per_minute_message(f"    [keys] {reason}; switched to {self.key_label(new_position)}")
 
     def find_free_key_position(self, model_name):
         """Find the next key that is neither used up nor cooling down for this model.
@@ -700,6 +731,7 @@ class GroqClient:
                 seconds_left,
                 f"all keys are cooling down for {model_name}; "
                 f"{self.key_label(soonest_position)} is free first",
+                is_per_minute_limit=True,
             )
         self.switch_to_key(model_name, soonest_position, reason)
 
@@ -777,7 +809,7 @@ class GroqClient:
             self.mark_key_used_up_and_switch(model_name, "kept hitting its limit")
             return 0
 
-        self.wait(wait_seconds, f"{self.key_label(key_position)} hit the per-minute limit")
+        self.wait(wait_seconds, f"{self.key_label(key_position)} hit the per-minute limit", is_per_minute_limit=True)
         return waits_on_this_key + 1
 
     # -------------------------------------------------- counting usage
@@ -883,7 +915,10 @@ class GroqClient:
             # Limit reached (daily or per-minute).
             except groq.RateLimitError as error:
                 # Show Groq's own message once per run, so the reason can be read.
-                if not self.limit_message_shown:
+                # A per-minute limit is shown only if per-minute messages are turned on.
+                is_daily_limit = read_limit_kind(str(error)) == "daily"
+                should_show = is_daily_limit or self.show_per_minute_messages
+                if should_show and not self.limit_message_shown:
                     self.limit_message_shown = True
                     groq_text = str(error).replace("\n", " ")[:GROQ_ERROR_TEXT_MAX_CHARACTERS]
                     tqdm.write(f"    [keys] first limit message from Groq: {groq_text}")
