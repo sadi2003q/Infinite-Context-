@@ -47,7 +47,7 @@ GROQ_API_KEY_PREFIX = "GROQ_API_KEY_"
 MAIN_MODEL_NAME = "qwen/qwen3.8-27b"
 
 # Helper model: extracts the triplets from the chat lines.
-HELPER_MODEL_NAME = "openai/gpt-oss-20b"
+HELPER_MODEL_NAME = "qwen/qwen3.8-27b"
 
 # 0.0 = least random, so repeated runs are as similar as possible.
 MAIN_MODEL_TEMPERATURE = 0.0
