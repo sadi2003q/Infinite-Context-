@@ -38,3 +38,7 @@ dependencies:
       - numpy>=1.26
       # The embedding model (meaning search); also installs PyTorch.
       - sentence-transformers>=3.0
+      # Knowledge graph generation.
+      - kg-gen
+      - networkx
+      - matplotlib
