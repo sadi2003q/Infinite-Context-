@@ -26,6 +26,9 @@ dependencies:
       # The knowledge graph, and drawing it.
       - networkx>=3.2
       - matplotlib>=3.8
+      # Tables (graph statistics, labels) and the interactive graph picture (graph_nature/).
+      - pandas>=2.0
+      - pyvis>=0.3.2
       # Runs graphrag/run.ipynb in Jupyter or VS Code.
       - ipykernel>=6.29
       # LangChain structured output (the triplet maker), with Groq models.

@@ -28,6 +28,7 @@ graphrag/llm_call.py               ask_llm, graph_rag, plain_rag
 graphrag/run.py                    the running file (minimal)
 graphrag/run_log.py                after the search: judge checks, saving, tables, readable files
 graphrag/run.ipynb                 LoCoMo, step by step: run one cell, look at the result, go on
+graph_nature/                      what a graph keeps or loses from text: story, planted cases, graph_format_check.ipynb
 results/                           saved triplets, graph pictures and run results (not committed)
 ```
 
@@ -49,6 +50,11 @@ GROQ_API_KEY_2=...
 
 Open `graphrag/run.ipynb` (Jupyter or VS Code, kernel = the `memory-harness` environment)
 and run the cells from top to bottom. The Settings cell holds every number.
+
+## Graph nature study (notebook)
+
+Open `graph_nature/graph_format_check.ipynb` and run the cells from top to bottom.
+Results are saved in `results/graph_nature/chapter_<number>/`.
 
 ## Run from the terminal
 
