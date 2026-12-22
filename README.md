@@ -56,6 +56,10 @@ and run the cells from top to bottom. The Settings cell holds every number.
 Open `graph_nature/graph_format_check.ipynb` and run the cells from top to bottom.
 Results are saved in `results/graph_nature/chapter_<number>/`.
 
+`graph_nature/chapters_qwen_check.ipynb` does the same for all four chapters with Qwen 3.8 27B
+and compares the chapters. Run cell 11 (a test with 8 calls) before cell 12 (about 2,208 calls).
+Results are saved in `results/graph_nature/qwen3.8-27b/`.
+
 Then open `graph_nature/new_information_check.ipynb`: it adds the 40 messages of `new_messages_v1.py`
 to the Chapter 1 graphs with four methods and checks every change.
 Results are saved in `results/graph_nature/new_information/`.
