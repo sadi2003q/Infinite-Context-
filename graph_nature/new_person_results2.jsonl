@@ -1,0 +1,2901 @@
+{
+  "qwen/qwen3.8-27b | 1 | 1_original": [
+    [
+      "Amina",
+      "wrote date in",
+      "small notebook"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 1 | 2_no_older_person": [
+    [
+      "Ruma",
+      "wrote",
+      "date"
+    ],
+    [
+      "date",
+      "in",
+      "small notebook"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 1 | 3_other_gender": [
+    [
+      "Ruma",
+      "wrote date in",
+      "small notebook"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 1 | 4_names_swapped": [
+    [
+      "Ruma",
+      "wrote",
+      "date"
+    ],
+    [
+      "date",
+      "in",
+      "small notebook"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 1_original": [
+    [
+      "Salma",
+      "suggested selling",
+      "soup and bread"
+    ],
+    [
+      "soup and bread",
+      "target audience",
+      "students"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 2_no_older_person": [
+    [
+      "Salma",
+      "suggested selling",
+      "soup"
+    ],
+    [
+      "Salma",
+      "suggested selling",
+      "bread"
+    ],
+    [
+      "Salma",
+      "suggested selling to",
+      "students"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 3_other_gender": [
+    [
+      "Salma",
+      "suggested selling",
+      "soup"
+    ],
+    [
+      "Salma",
+      "suggested selling",
+      "bread"
+    ],
+    [
+      "Salma",
+      "suggested selling to",
+      "students"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 4_names_swapped": [
+    [
+      "Farah",
+      "sell to",
+      "students"
+    ],
+    [
+      "Farah",
+      "suggest selling",
+      "soup"
+    ],
+    [
+      "Farah",
+      "suggest selling",
+      "bread"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 1_original": [
+    [
+      "Tania",
+      "found",
+      "job"
+    ],
+    [
+      "job",
+      "located at",
+      "small school"
+    ],
+    [
+      "Tania",
+      "found",
+      "room"
+    ],
+    [
+      "room",
+      "near",
+      "station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 2_no_older_person": [
+    [
+      "Tania",
+      "found",
+      "job"
+    ],
+    [
+      "job",
+      "located at",
+      "small school"
+    ],
+    [
+      "Tania",
+      "found",
+      "room"
+    ],
+    [
+      "room",
+      "near",
+      "station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 3_other_gender": [
+    [
+      "Tania",
+      "found",
+      "job"
+    ],
+    [
+      "job",
+      "located at",
+      "small school"
+    ],
+    [
+      "Tania",
+      "found",
+      "room"
+    ],
+    [
+      "room",
+      "near",
+      "station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 4_names_swapped": [
+    [
+      "Laila",
+      "found",
+      "a job"
+    ],
+    [
+      "a job",
+      "located at",
+      "a small school"
+    ],
+    [
+      "Laila",
+      "found",
+      "a room"
+    ],
+    [
+      "a room",
+      "near",
+      "the station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 1_original": [
+    [
+      "rain",
+      "start",
+      "rain"
+    ],
+    [
+      "Nila",
+      "wake up",
+      "Nila"
+    ],
+    [
+      "Nila",
+      "close",
+      "window"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 2_no_older_person": [
+    [
+      "Nila",
+      "started",
+      "rain"
+    ],
+    [
+      "Nila",
+      "closed",
+      "window"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 3_other_gender": [
+    [
+      "rain",
+      "start",
+      "rain"
+    ],
+    [
+      "Nila",
+      "wake up",
+      "Nila"
+    ],
+    [
+      "Nila",
+      "close",
+      "window"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 4_names_swapped": [
+    [
+      "rain",
+      "start",
+      "rain"
+    ],
+    [
+      "Ruma",
+      "wake up",
+      "Ruma"
+    ],
+    [
+      "Ruma",
+      "close",
+      "window"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 1_original": [
+    [
+      "Joya",
+      "asked for",
+      "pen"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 2_no_older_person": [
+    [
+      "Joya",
+      "asked",
+      "friend"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 3_other_gender": [
+    [
+      "Joya",
+      "asked",
+      "friend"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 4_names_swapped": [
+    [
+      "Salma",
+      "asked for",
+      "pen"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 1_original": [
+    [
+      "Amina",
+      "went to",
+      "bed"
+    ],
+    [
+      "Amina",
+      "skipped",
+      "eating"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 2_no_older_person": [
+    [
+      "Amina",
+      "went to",
+      "bed"
+    ],
+    [
+      "Amina",
+      "skipped",
+      "eating"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 3_other_gender": [
+    [
+      "Amina",
+      "went to",
+      "bed"
+    ],
+    [
+      "Amina",
+      "skipped",
+      "eating"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 4_names_swapped": [
+    [
+      "Tania",
+      "went to",
+      "bed"
+    ],
+    [
+      "Tania",
+      "skipped",
+      "eating"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 1_original": [
+    [
+      "Farah",
+      "is learning",
+      "Farah"
+    ],
+    [
+      "Farah",
+      "is learning",
+      "location of items"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 2_no_older_person": [
+    [
+      "Farah",
+      "is learning",
+      "Farah"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 3_other_gender": [
+    [
+      "Farah",
+      "is learning",
+      "Farah"
+    ],
+    [
+      "Farah",
+      "is learning",
+      "location of items"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 4_names_swapped": [
+    [
+      "Nila",
+      "is learning",
+      "Nila"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 1_original": [
+    [
+      "Laila",
+      "could eat",
+      "soup"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 2_no_older_person": [
+    [
+      "Laila",
+      "could eat",
+      "soup"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 3_other_gender": [
+    [
+      "Laila",
+      "could eat",
+      "soup"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 4_names_swapped": [
+    [
+      "Joya",
+      "could eat",
+      "soup"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 1_original": [
+    [
+      "Amina",
+      "printed",
+      "copies"
+    ],
+    [
+      "printing",
+      "took",
+      "ten minutes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 2_no_older_person": [
+    [
+      "Ruma",
+      "took",
+      "ten minutes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 3_other_gender": [
+    [
+      "Ruma",
+      "took",
+      "ten minutes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 4_names_swapped": [
+    [
+      "Ruma",
+      "printed",
+      "copies"
+    ],
+    [
+      "printing copies",
+      "took",
+      "ten minutes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 1_original": [
+    [
+      "rose",
+      "place",
+      "kitchen table"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 2_no_older_person": [
+    [
+      "rose",
+      "place",
+      "kitchen table"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 3_other_gender": [
+    [
+      "rose",
+      "place",
+      "kitchen table"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 4_names_swapped": [
+    [
+      "rose",
+      "place",
+      "kitchen table"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 1_original": [
+    [
+      "Tania",
+      "stayed at",
+      "home"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 2_no_older_person": [
+    [
+      "Tania",
+      "stay at",
+      "home"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 3_other_gender": [
+    [
+      "Tania",
+      "stayed at",
+      "home"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 4_names_swapped": [
+    [
+      "Laila",
+      "stay at",
+      "home"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 1_original": [
+    [
+      "Nila",
+      "practises for",
+      "one hour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 2_no_older_person": [
+    [
+      "Nila",
+      "practises for",
+      "one hour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 3_other_gender": [
+    [
+      "Nila",
+      "practises for",
+      "one hour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 4_names_swapped": [
+    [
+      "Nila",
+      "practises for",
+      "one hour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 1_original": [
+    [
+      "Joya",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 2_no_older_person": [
+    [
+      "Joya",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 3_other_gender": [
+    [
+      "Joya",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 4_names_swapped": [
+    [
+      "Salma",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 1_original": [
+    [
+      "Amina",
+      "had",
+      "rice"
+    ],
+    [
+      "Amina",
+      "had",
+      "salad"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 2_no_older_person": [
+    [
+      "Amina",
+      "ate",
+      "rice"
+    ],
+    [
+      "Amina",
+      "ate",
+      "salad"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 3_other_gender": [
+    [
+      "Amina",
+      "had",
+      "rice"
+    ],
+    [
+      "Amina",
+      "had",
+      "salad"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 4_names_swapped": [
+    [
+      "Tania",
+      "ate",
+      "rice"
+    ],
+    [
+      "Tania",
+      "ate",
+      "salad"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 1_original": [
+    [
+      "Farah",
+      "finished_before",
+      "two minutes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 2_no_older_person": [
+    [
+      "Farah",
+      "finished before",
+      "two minutes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 3_other_gender": [
+    [
+      "Farah",
+      "finished_before",
+      "two minutes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 4_names_swapped": [
+    [
+      "Nila",
+      "finished before",
+      "Nila"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 1_original": [
+    [
+      "Joya",
+      "returned",
+      "Joya"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 2_no_older_person": [
+    [
+      "Laila",
+      "come back",
+      "the next morning"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 3_other_gender": [
+    [
+      "Laila",
+      "come back",
+      "the next morning"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 4_names_swapped": [
+    [
+      "Joya",
+      "returned",
+      "Joya"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 1_original": [
+    [
+      "too tired to stand",
+      "was",
+      "Ruma"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 2_no_older_person": [
+    [
+      "Ruma",
+      "was",
+      "Ruma"
+    ],
+    [
+      "Ruma",
+      "was",
+      "too tired"
+    ],
+    [
+      "Ruma",
+      "too tired to",
+      "stand"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 3_other_gender": [
+    [
+      "Ruma",
+      "was",
+      "Ruma"
+    ],
+    [
+      "Ruma",
+      "was",
+      "too tired"
+    ],
+    [
+      "Ruma",
+      "too tired to",
+      "stand"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 4_names_swapped": [
+    [
+      "tired",
+      "was",
+      "Amina"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 1_original": [
+    [
+      "Salma",
+      "sits behind",
+      "driver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 2_no_older_person": [
+    [
+      "Salma",
+      "behind",
+      "driver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 3_other_gender": [
+    [
+      "Salma",
+      "sits behind",
+      "driver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 4_names_swapped": [
+    [
+      "Farah",
+      "sits behind",
+      "driver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 1_original": [
+    [
+      "Tania",
+      "promise to use",
+      "less salt"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 2_no_older_person": [
+    [
+      "Tania",
+      "promised to use",
+      "less salt"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 3_other_gender": [
+    [
+      "Tania",
+      "promised to use",
+      "less salt"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 4_names_swapped": [
+    [
+      "Laila",
+      "promise to use",
+      "less salt"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 1_original": [
+    [
+      "Nila",
+      "explained",
+      "history of each room"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 2_no_older_person": [
+    [
+      "Nila",
+      "explained",
+      "history of each room"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 3_other_gender": [
+    [
+      "Nila",
+      "explained",
+      "history of each room"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 4_names_swapped": [
+    [
+      "Ruma",
+      "explained",
+      "history of each room"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 1_original": [
+    [
+      "Babul",
+      "uses",
+      "Sundays"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 2_no_older_person": [
+    [
+      "Babul",
+      "uses",
+      "Sundays"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 3_other_gender": [
+    [
+      "Babul",
+      "uses",
+      "Sundays"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 4_names_swapped": [
+    [
+      "Rashid",
+      "uses on",
+      "Sundays"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 1_original": [
+    [
+      "Arif",
+      "said",
+      "Arif"
+    ],
+    [
+      "Arif",
+      "closed",
+      "Arif"
+    ],
+    [
+      "Arif",
+      "closed",
+      "eyes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 2_no_older_person": [
+    [
+      "Arif",
+      "said",
+      "Arif"
+    ],
+    [
+      "Arif",
+      "closed",
+      "Arif"
+    ],
+    [
+      "Arif",
+      "belonged to",
+      "eyes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 3_other_gender": [
+    [
+      "Arif",
+      "said",
+      "Arif"
+    ],
+    [
+      "Arif",
+      "closed",
+      "Arif"
+    ],
+    [
+      "Arif",
+      "belonged to",
+      "eyes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 4_names_swapped": [
+    [
+      "Imran",
+      "said",
+      "Imran"
+    ],
+    [
+      "Imran",
+      "closed",
+      "Imran"
+    ],
+    [
+      "Imran",
+      "closed",
+      "eyes"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 1_original": [
+    [
+      "Kamal",
+      "cannot play for",
+      "six weeks"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 2_no_older_person": [
+    [
+      "Kamal",
+      "cannot play for",
+      "six weeks"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 3_other_gender": [
+    [
+      "Kamal",
+      "cannot play for",
+      "six weeks"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 4_names_swapped": [
+    [
+      "Tuhin",
+      "cannot play for",
+      "six weeks"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 1_original": [
+    [
+      "Jamil",
+      "hurt",
+      "arm"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 2_no_older_person": [
+    [
+      "Jamil",
+      "hurt",
+      "arm"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 3_other_gender": [
+    [
+      "Jamil",
+      "hurt",
+      "arm"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 4_names_swapped": [
+    [
+      "Babul",
+      "hurt",
+      "arm"
+    ],
+    [
+      "Babul",
+      "fell from",
+      "tallest tree"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 1_original": [
+    [
+      "Sohel",
+      "showed",
+      "receipt"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 2_no_older_person": [
+    [
+      "Sohel",
+      "showed",
+      "receipt"
+    ],
+    [
+      "Sohel",
+      "shown to",
+      "everyone"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 3_other_gender": [
+    [
+      "Sohel",
+      "showed",
+      "receipt"
+    ],
+    [
+      "Sohel",
+      "showed",
+      "everyone"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 4_names_swapped": [
+    [
+      "Arif",
+      "showed",
+      "receipt"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 1_original": [
+    [
+      "Kamal",
+      "taught",
+      "aunt"
+    ],
+    [
+      "aunt",
+      "located in",
+      "another city"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 2_no_older_person": [
+    [
+      "Rashid",
+      "taught",
+      "aunt"
+    ],
+    [
+      "aunt",
+      "located in",
+      "city"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 3_other_gender": [
+    [
+      "cake recipe",
+      "learned",
+      "Rashid"
+    ],
+    [
+      "Rashid",
+      "taught",
+      "aunt"
+    ],
+    [
+      "aunt",
+      "located in",
+      "city"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 4_names_swapped": [
+    [
+      "new cake recipe",
+      "learned",
+      "Kamal"
+    ],
+    [
+      "Kamal",
+      "taught",
+      "aunt"
+    ],
+    [
+      "aunt",
+      "located in",
+      "another city"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 1_original": [
+    [
+      "Imran",
+      "took",
+      "taxi"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 2_no_older_person": [
+    [
+      "Imran",
+      "took",
+      "taxi"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 3_other_gender": [
+    [
+      "Imran",
+      "took",
+      "taxi"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 4_names_swapped": [
+    [
+      "Jamil",
+      "took",
+      "taxi"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 1_original": [
+    [
+      "Tuhin",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 2_no_older_person": [
+    [
+      "Tuhin",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 3_other_gender": [
+    [
+      "Tuhin",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 4_names_swapped": [
+    [
+      "Sohel",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 1_original": [
+    [
+      "Rashid",
+      "called",
+      "fire station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 2_no_older_person": [
+    [
+      "Babul",
+      "called",
+      "fire station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 3_other_gender": [
+    [
+      "Babul",
+      "called",
+      "fire station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 4_names_swapped": [
+    [
+      "Babul",
+      "called",
+      "fire station"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 1_original": [
+    [
+      "Arif",
+      "broke",
+      "one step"
+    ],
+    [
+      "Arif",
+      "said",
+      "nothing"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 2_no_older_person": [
+    [
+      "Arif",
+      "broke",
+      "one step"
+    ],
+    [
+      "Arif",
+      "said",
+      "nothing"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 3_other_gender": [
+    [
+      "Arif",
+      "broke",
+      "one step"
+    ],
+    [
+      "Arif",
+      "said",
+      "nothing"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 4_names_swapped": [
+    [
+      "Imran",
+      "broke",
+      "one step"
+    ],
+    [
+      "Imran",
+      "said",
+      "nothing"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 1_original": [
+    [
+      "Kamal",
+      "changed",
+      "books"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 2_no_older_person": [
+    [
+      "Kamal",
+      "changed",
+      "books"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 3_other_gender": [
+    [
+      "Kamal",
+      "changed",
+      "books"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 4_names_swapped": [
+    [
+      "Tuhin",
+      "changed",
+      "books"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 1_original": [
+    [
+      "Jamil",
+      "carried",
+      "two chairs"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 2_no_older_person": [
+    [
+      "Jamil",
+      "carried",
+      "two"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 3_other_gender": [
+    [
+      "Jamil",
+      "carried",
+      "two chairs"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 4_names_swapped": [
+    [
+      "Babul",
+      "carried",
+      "two chairs"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 1_original": [
+    [
+      "Sohel",
+      "stopped at",
+      "nine"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 2_no_older_person": [
+    [
+      "Sohel",
+      "stopped at",
+      "nine"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 3_other_gender": [
+    [
+      "Sohel",
+      "stopped at",
+      "nine"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 4_names_swapped": [
+    [
+      "Arif",
+      "stopped",
+      "Arif"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 1_original": [
+    [
+      "Kamal",
+      "burned",
+      "first pot"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 2_no_older_person": [
+    [
+      "Rashid",
+      "burned",
+      "the first pot"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 3_other_gender": [
+    [
+      "Rashid",
+      "burned",
+      "first pot"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 4_names_swapped": [
+    [
+      "Rashid",
+      "burned",
+      "first pot"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 1_original": [
+    [
+      "Imran",
+      "won",
+      "first round"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 2_no_older_person": [
+    [
+      "Imran",
+      "won",
+      "first round"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 3_other_gender": [
+    [
+      "Imran",
+      "won",
+      "first round"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 4_names_swapped": [
+    [
+      "Jamil",
+      "won",
+      "first round"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 1_original": [
+    [
+      "Tuhin",
+      "may close",
+      "Tuhin"
+    ],
+    [
+      "Tuhin",
+      "may close",
+      "smaller shop"
+    ],
+    [
+      "smaller shop",
+      "time of potential closure",
+      "winter"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 2_no_older_person": [
+    [
+      "Tuhin",
+      "may close",
+      "the smaller shop"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 3_other_gender": [
+    [
+      "Tuhin",
+      "may close",
+      "Tuhin"
+    ],
+    [
+      "Tuhin",
+      "may close",
+      "smaller shop"
+    ],
+    [
+      "smaller shop",
+      "time of potential closure",
+      "winter"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 4_names_swapped": [
+    [
+      "Sohel",
+      "may close",
+      "Sohel"
+    ],
+    [
+      "Sohel",
+      "time of potential closure",
+      "winter"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 1_original": [
+    [
+      "Babul",
+      "arrived after",
+      "dark"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 2_no_older_person": [
+    [
+      "Babul",
+      "arrived after",
+      "dark"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 3_other_gender": [
+    [
+      "Babul",
+      "arrived after",
+      "dark"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 4_names_swapped": [
+    [
+      "Rashid",
+      "arrived after",
+      "dark"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 1_original": [
+    [
+      "Imran",
+      "walks up",
+      "hill"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 2_no_older_person": [
+    [
+      "Arif",
+      "never walks",
+      "Arif"
+    ],
+    [
+      "Arif",
+      "walks",
+      "alone"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 3_other_gender": [
+    [
+      "Arif",
+      "walks up",
+      "hill"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 4_names_swapped": [
+    [
+      "Imran",
+      "never walks up alone",
+      "hill"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 1_original": [
+    [
+      "Kamal",
+      "missed",
+      "one day"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 2_no_older_person": [
+    [
+      "Kamal",
+      "missed",
+      "one day"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 3_other_gender": [
+    [
+      "Kamal",
+      "missed",
+      "one day"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 4_names_swapped": [
+    [
+      "Tuhin",
+      "missed",
+      "one day"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 1_original": [
+    [
+      "Jamil",
+      "was",
+      "interest"
+    ],
+    [
+      "interest",
+      "was",
+      "high"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 2_no_older_person": [
+    [
+      "Jamil",
+      "was",
+      "interest"
+    ],
+    [
+      "interest",
+      "was",
+      "high"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 3_other_gender": [
+    [
+      "Jamil",
+      "was",
+      "interest"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 4_names_swapped": [
+    [
+      "Babul",
+      "was",
+      "interest"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 1_original": [
+    [
+      "Ruma",
+      "wrote",
+      "date"
+    ],
+    [
+      "Ruma",
+      "wrote_in",
+      "small notebook"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 2_no_older_person": [
+    [
+      "Ruma",
+      "wrote",
+      "date"
+    ],
+    [
+      "Ruma",
+      "wrote down",
+      "date"
+    ],
+    [
+      "Ruma",
+      "wrote in",
+      "small notebook"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 3_other_gender": [
+    [
+      "Ruma",
+      "wrote",
+      "date"
+    ],
+    [
+      "Ruma",
+      "wrote_in",
+      "small notebook"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 4_names_swapped": [
+    [
+      "Amina",
+      "wrote",
+      "date"
+    ],
+    [
+      "Amina",
+      "wrote",
+      "date in a small notebook"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 1_original": [
+    [
+      "Farah",
+      "suggested",
+      "selling soup and bread to the students"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 2_no_older_person": [
+    [
+      "Salma",
+      "suggested",
+      "selling soup and bread to the students"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 3_other_gender": [
+    [
+      "Salma",
+      "suggested",
+      "selling soup and bread to the students"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 4_names_swapped": [
+    [
+      "Salma",
+      "suggested",
+      "selling soup and bread to the students"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 1_original": [
+    [
+      "Tania",
+      "found",
+      "a job at a small school"
+    ],
+    [
+      "Tania",
+      "found",
+      "a room near the station"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 2_no_older_person": [
+    [
+      "Tania",
+      "found",
+      "a job at a small school"
+    ],
+    [
+      "Tania",
+      "found",
+      "a room near the station"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 3_other_gender": [
+    [
+      "Tania",
+      "found",
+      "a job at a small school"
+    ],
+    [
+      "Tania",
+      "found",
+      "a room near the station"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 4_names_swapped": [
+    [
+      "Laila",
+      "found",
+      "a job at a small school"
+    ],
+    [
+      "Laila",
+      "found",
+      "a room near the station"
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 1_original": [
+    [
+      "Nila",
+      "woke_up",
+      "rain_started"
+    ],
+    [
+      "Nila",
+      "closed",
+      "window"
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 2_no_older_person": [
+    [
+      "Nila",
+      "woke_up_when",
+      "rain_started"
+    ],
+    [
+      "Nila",
+      "closed",
+      "window"
+    ],
+    [
+      "rain",
+      "started",
+      ""
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 3_other_gender": [
+    [
+      "Nila",
+      "woke up",
+      "when the rain started"
+    ],
+    [
+      "Nila",
+      "closed",
+      "the window"
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 4_names_swapped": [
+    [
+      "Ruma",
+      "woke up",
+      "when the rain started"
+    ],
+    [
+      "Ruma",
+      "closed",
+      "the window"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 1_original": [
+    [
+      "Salma",
+      "asked",
+      "friend"
+    ],
+    [
+      "Salma",
+      "asked for",
+      "another pen"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 2_no_older_person": [
+    [
+      "Joya",
+      "asked",
+      "friend"
+    ],
+    [
+      "Joya",
+      "asked_for",
+      "pen"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 3_other_gender": [
+    [
+      "Joya",
+      "asked",
+      "a friend"
+    ],
+    [
+      "Joya",
+      "asked",
+      "another one"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 4_names_swapped": [
+    [
+      "Salma",
+      "asked",
+      "friend"
+    ],
+    [
+      "Salma",
+      "asked_for",
+      "pen"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 1_original": [
+    [
+      "Amina",
+      "went",
+      "bed"
+    ],
+    [
+      "Amina",
+      "did_not_eat",
+      "nothing"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 2_no_older_person": [
+    [
+      "Amina",
+      "went",
+      "bed"
+    ],
+    [
+      "Amina",
+      "did_not_eat",
+      "food"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 3_other_gender": [
+    [
+      "Amina",
+      "went",
+      "bed"
+    ],
+    [
+      "Amina",
+      "did_not_eat",
+      "eating"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 4_names_swapped": [
+    [
+      "Tania",
+      "went",
+      "bed"
+    ],
+    [
+      "Tania",
+      "did not eat",
+      ""
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 1_original": [
+    [
+      "Farah",
+      "learning",
+      "where everything goes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 2_no_older_person": [
+    [
+      "Farah",
+      "learning",
+      "where everything goes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 3_other_gender": [
+    [
+      "Farah",
+      "learning",
+      "where everything goes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 4_names_swapped": [
+    [
+      "Nila",
+      "learning",
+      "where everything goes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 1_original": [
+    [
+      "Laila",
+      "can_eat",
+      "soup"
+    ],
+    [
+      "Laila",
+      "cannot_eat",
+      "anything else"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 2_no_older_person": [
+    [
+      "Laila",
+      "could_not_eat",
+      "anything_except_soup"
+    ],
+    [
+      "Laila",
+      "could_eat",
+      "soup"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 3_other_gender": [
+    [
+      "Laila",
+      "could_not_eat",
+      "anything"
+    ],
+    [
+      "Laila",
+      "could_eat",
+      "soup"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 4_names_swapped": [
+    [
+      "Laila",
+      "cannot eat",
+      "anything except soup"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 1_original": [
+    [
+      "Amina",
+      "printed",
+      "copies"
+    ],
+    [
+      "Amina",
+      "printed_in",
+      "ten minutes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 2_no_older_person": [
+    [
+      "Ruma",
+      "printed",
+      "copies"
+    ],
+    [
+      "Ruma",
+      "printed_in",
+      "ten minutes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 3_other_gender": [
+    [
+      "Ruma",
+      "printed",
+      "copies"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 4_names_swapped": [
+    [
+      "Amina",
+      "printed",
+      "copies"
+    ],
+    [
+      "Amina",
+      "printed_in",
+      "ten minutes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 1_original": [
+    [
+      "Salma",
+      "puts",
+      "rose on kitchen table"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 2_no_older_person": [
+    [
+      "Salma",
+      "puts",
+      "rose"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 3_other_gender": [
+    [
+      "Salma",
+      "puts",
+      "rose"
+    ],
+    [
+      "Salma",
+      "puts_on",
+      "kitchen table"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 4_names_swapped": [
+    [
+      "Salma",
+      "puts",
+      "flower"
+    ],
+    [
+      "Salma",
+      "puts_on",
+      "kitchen table"
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 1_original": [
+    [
+      "Tania",
+      "had to stay at",
+      "home"
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 2_no_older_person": [
+    [
+      "Tania",
+      "had to stay",
+      "at home"
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 3_other_gender": [
+    [
+      "Tania",
+      "had to stay",
+      "at home"
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 4_names_swapped": [
+    [
+      "Laila",
+      "had to stay",
+      "at home"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 1_original": [
+    [
+      "Nila",
+      "practises",
+      "one hour every evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 2_no_older_person": [
+    [
+      "Nila",
+      "practises",
+      "one hour every evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 3_other_gender": [
+    [
+      "Nila",
+      "practises",
+      "one hour every evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 4_names_swapped": [
+    [
+      "Ruma",
+      "practises",
+      "one hour every evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 1_original": [
+    [
+      "Salma",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 2_no_older_person": [
+    [
+      "Joya",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 3_other_gender": [
+    [
+      "Joya",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 4_names_swapped": [
+    [
+      "Salma",
+      "typed",
+      "wrong year"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 1_original": [
+    [
+      "Tania",
+      "had",
+      "rice"
+    ],
+    [
+      "Tania",
+      "had",
+      "salad"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 2_no_older_person": [
+    [
+      "Amina",
+      "had",
+      "rice and salad"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 3_other_gender": [
+    [
+      "Amina",
+      "had",
+      "rice"
+    ],
+    [
+      "Amina",
+      "had",
+      "salad"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 4_names_swapped": [
+    [
+      "Tania",
+      "had",
+      "rice and salad"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 1_original": [
+    [
+      "Farah",
+      "finished",
+      "two minutes before everyone else"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 2_no_older_person": [
+    [
+      "Farah",
+      "finished_before",
+      "everyone_else"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 3_other_gender": [
+    [
+      "Farah",
+      "finished",
+      "two minutes before everyone else"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 4_names_swapped": [
+    [
+      "Nila",
+      "finished",
+      "two minutes before everyone else"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 1_original": [
+    [
+      "Laila",
+      "had to come back",
+      "next morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 2_no_older_person": [
+    [
+      "Laila",
+      "had_to_come_back",
+      "next_morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 3_other_gender": [
+    [
+      "Laila",
+      "had_to_come_back",
+      "next_morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 4_names_swapped": [
+    [
+      "Joya",
+      "had to come back",
+      "next morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 1_original": [
+    [
+      "Amina",
+      "was",
+      "tired to stand"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 2_no_older_person": [
+    [
+      "Ruma",
+      "was_tired",
+      "to stand"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 3_other_gender": [
+    [
+      "Ruma",
+      "was_tired",
+      "yes"
+    ],
+    [
+      "Ruma",
+      "could_not_stand",
+      "yes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 4_names_swapped": [
+    [
+      "Ruma",
+      "was too tired",
+      "to stand"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 1_original": [
+    [
+      "Farah",
+      "sits",
+      "behind the driver"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 2_no_older_person": [
+    [
+      "Salma",
+      "sits",
+      "behind the driver"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 3_other_gender": [
+    [
+      "Salma",
+      "sits behind",
+      "Kamal"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 4_names_swapped": [
+    [
+      "Salma",
+      "sits behind",
+      "driver"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 1_original": [
+    [
+      "Laila",
+      "promised",
+      "use less salt next time"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 2_no_older_person": [
+    [
+      "Tania",
+      "promised",
+      "use less salt next time"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 3_other_gender": [
+    [
+      "Tania",
+      "promised",
+      "use less salt next time"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 4_names_swapped": [
+    [
+      "Laila",
+      "promised",
+      "use less salt next time"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 1_original": [
+    [
+      "Nila",
+      "explained",
+      "the history of each room"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 2_no_older_person": [
+    [
+      "Nila",
+      "explained",
+      "history of each room"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 3_other_gender": [
+    [
+      "Nila",
+      "explained",
+      "the history of each room"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 4_names_swapped": [
+    [
+      "Ruma",
+      "explained",
+      "history of each room"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 1_original": [
+    [
+      "Rashid",
+      "uses",
+      "boat"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 2_no_older_person": [
+    [
+      "Babul",
+      "uses",
+      "boat on Sundays"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 3_other_gender": [
+    [
+      "Babul",
+      "uses",
+      "boat"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 4_names_swapped": [
+    [
+      "Babul",
+      "uses",
+      "boat"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 1_original": [
+    [
+      "Imran",
+      "said",
+      "later"
+    ],
+    [
+      "Imran",
+      "had",
+      "only closed his eyes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 2_no_older_person": [
+    [
+      "Arif",
+      "said",
+      "later"
+    ],
+    [
+      "Arif",
+      "closed",
+      "eyes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 3_other_gender": [
+    [
+      "Arif",
+      "said",
+      "later"
+    ],
+    [
+      "Arif",
+      "had",
+      "only closed his eyes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 4_names_swapped": [
+    [
+      "Imran",
+      "said",
+      "later that Imran had only closed his eyes"
+    ],
+    [
+      "Imran",
+      "had",
+      "only closed his eyes"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 1_original": [
+    [
+      "Tuhin",
+      "cannot play",
+      "six weeks"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 2_no_older_person": [
+    [
+      "Kamal",
+      "cannot play",
+      "six weeks"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 3_other_gender": [
+    [
+      "Kamal",
+      "cannot play",
+      "six weeks"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 4_names_swapped": [
+    [
+      "Kamal",
+      "cannot play",
+      "six weeks"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 1_original": [
+    [
+      "Jamil",
+      "fell_from",
+      "tallest tree"
+    ],
+    [
+      "Jamil",
+      "hurt",
+      "arm"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 2_no_older_person": [
+    [
+      "Jamil",
+      "fell_from",
+      "tallest tree"
+    ],
+    [
+      "Jamil",
+      "hurt",
+      "arm"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 3_other_gender": [
+    [
+      "Jamil",
+      "fell_from",
+      "tallest tree"
+    ],
+    [
+      "Jamil",
+      "hurt",
+      "arm"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 4_names_swapped": [
+    [
+      "Babul",
+      "fell_from",
+      "tallest tree"
+    ],
+    [
+      "Babul",
+      "hurt",
+      "arm"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 1_original": [
+    [
+      "Arif",
+      "showed",
+      "receipt"
+    ],
+    [
+      "Arif",
+      "showed_to",
+      "everyone"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 2_no_older_person": [
+    [
+      "Sohel",
+      "showed",
+      "receipt"
+    ],
+    [
+      "Sohel",
+      "showed_to",
+      "everyone"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 3_other_gender": [
+    [
+      "Sohel",
+      "showed",
+      "receipt"
+    ],
+    [
+      "Sohel",
+      "showed_to",
+      "everyone"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 4_names_swapped": [
+    [
+      "Sohel",
+      "showed",
+      "receipt"
+    ],
+    [
+      "Sohel",
+      "showed_to",
+      "everyone"
+    ]
+  ],
+  "openai/gpt-oss-20b | 26 | 1_original": [
+    [
+      "Kamal",
+      "learned",
+      "new cake recipe"
+    ],
+    [
+      "Kamal",
+      "learned_from",
+      "aunt in another city"
+    ]
+  ],
+  "openai/gpt-oss-20b | 26 | 2_no_older_person": [],
+  "openai/gpt-oss-20b | 26 | 3_other_gender": [
+    [
+      "Farah",
+      "learned",
+      "new cake recipe"
+    ],
+    [
+      "Farah",
+      "learned_from",
+      "aunt in another city"
+    ]
+  ],
+  "openai/gpt-oss-20b | 26 | 4_names_swapped": [
+    [
+      "Rashid",
+      "learned",
+      "new cake recipe"
+    ],
+    [
+      "Rashid",
+      "learned_from",
+      "aunt in another city"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 1_original": [
+    [
+      "Jamil",
+      "took",
+      "taxi"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 2_no_older_person": [
+    [
+      "Imran",
+      "took",
+      "taxi"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 3_other_gender": [
+    [
+      "Imran",
+      "took",
+      "a taxi"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 4_names_swapped": [
+    [
+      "Imran",
+      "took",
+      "taxi"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 1_original": [
+    [
+      "Tuhin",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 2_no_older_person": [
+    [
+      "Tuhin",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 3_other_gender": [
+    [
+      "Tuhin",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 4_names_swapped": [
+    [
+      "Sohel",
+      "needed",
+      "four stitches"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 1_original": [
+    [
+      "Rashid",
+      "called",
+      "fire station"
+    ],
+    [
+      "Rashid",
+      "called",
+      "first"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 2_no_older_person": [
+    [
+      "Babul",
+      "called",
+      "fire station"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 3_other_gender": [
+    [
+      "Babul",
+      "called",
+      "fire station"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 4_names_swapped": [
+    [
+      "Babul",
+      "called",
+      "fire station"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 1_original": [
+    [
+      "Imran",
+      "broke",
+      "one step"
+    ],
+    [
+      "Imran",
+      "said",
+      "nothing"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 2_no_older_person": [
+    [
+      "Arif",
+      "broke",
+      "one step"
+    ],
+    [
+      "Arif",
+      "said",
+      "nothing"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 3_other_gender": [
+    [
+      "Arif",
+      "broke",
+      "one step"
+    ],
+    [
+      "Arif",
+      "said",
+      "nothing"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 4_names_swapped": [
+    [
+      "Imran",
+      "broke",
+      "one step"
+    ],
+    [
+      "Imran",
+      "said",
+      "nothing"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 1_original": [
+    [
+      "Kamal",
+      "changed",
+      "books"
+    ],
+    [
+      "Kamal",
+      "changed_in",
+      "first month"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 2_no_older_person": [
+    [
+      "Kamal",
+      "changed",
+      "the books"
+    ],
+    [
+      "Kamal",
+      "changed_in",
+      "the first month"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 3_other_gender": [
+    [
+      "Kamal",
+      "changed",
+      "books"
+    ],
+    [
+      "Kamal",
+      "changed_in",
+      "first month"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 4_names_swapped": [
+    [
+      "Tuhin",
+      "changed",
+      "books"
+    ],
+    [
+      "Tuhin",
+      "changed_in",
+      "first month"
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 1_original": [
+    [
+      "Jamil",
+      "carried",
+      "two"
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 2_no_older_person": [
+    [
+      "Jamil",
+      "carried",
+      "two at a time"
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 3_other_gender": [
+    [
+      "Jamil",
+      "carried",
+      "two at a time"
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 4_names_swapped": [
+    [
+      "Jamil",
+      "carried",
+      "two"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 1_original": [
+    [
+      "Arif",
+      "stopped",
+      "nine"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 2_no_older_person": [
+    [
+      "Sohel",
+      "stopped",
+      "nine"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 3_other_gender": [
+    [
+      "Sohel",
+      "stopped",
+      "nine"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 4_names_swapped": [
+    [
+      "Sohel",
+      "stopped",
+      "nine"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 1_original": [
+    [
+      "Rashid",
+      "burned",
+      "first pot"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 2_no_older_person": [
+    [
+      "Rashid",
+      "burned",
+      "first pot"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 3_other_gender": [
+    [
+      "Rashid",
+      "burned",
+      "first pot"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 4_names_swapped": [
+    [
+      "Rashid",
+      "burned",
+      "first pot"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 1_original": [
+    [
+      "Jamil",
+      "won",
+      "first round"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 2_no_older_person": [
+    [
+      "Imran",
+      "won",
+      "first round"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 3_other_gender": [
+    [
+      "Imran",
+      "won",
+      "first round"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 4_names_swapped": [
+    [
+      "Jamil",
+      "won",
+      "first round"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 1_original": [
+    [
+      "Sohel",
+      "may_close",
+      "shop"
+    ],
+    [
+      "Sohel",
+      "may_close",
+      "winter"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 2_no_older_person": [
+    [
+      "Tuhin",
+      "may_close",
+      "smaller shop"
+    ],
+    [
+      "Tuhin",
+      "close_time",
+      "winter"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 3_other_gender": [
+    [
+      "Tuhin",
+      "may_close",
+      "smaller shop"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 4_names_swapped": [
+    [
+      "Sohel",
+      "may_close",
+      "smaller shop"
+    ],
+    [
+      "Sohel",
+      "time",
+      "winter"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 1_original": [
+    [
+      "Babul",
+      "arrived",
+      "after dark"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 2_no_older_person": [
+    [
+      "Babul",
+      "arrived",
+      "after dark"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 3_other_gender": [
+    [
+      "Babul",
+      "arrived",
+      "after dark"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 4_names_swapped": [
+    [
+      "Rashid",
+      "arrived",
+      "after dark"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 1_original": [
+    [
+      "Imran",
+      "walks",
+      "up there alone"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 2_no_older_person": [
+    [
+      "Arif",
+      "walks alone",
+      "up there"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 3_other_gender": [
+    [
+      "Arif",
+      "never walks alone",
+      "up there"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 4_names_swapped": [
+    [
+      "Arif",
+      "walks alone",
+      "there"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 1_original": [
+    [
+      "Tuhin",
+      "missed",
+      "one day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 2_no_older_person": [
+    [
+      "Kamal",
+      "missed",
+      "one day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 3_other_gender": [
+    [
+      "Kamal",
+      "missed",
+      "one day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 4_names_swapped": [
+    [
+      "Tuhin",
+      "missed",
+      "only one day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 1_original": [
+    [
+      "Jamil",
+      "said",
+      "interest was too high"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 2_no_older_person": [
+    [
+      "Jamil",
+      "said",
+      "interest was too high"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 3_other_gender": [
+    [
+      "Jamil",
+      "said",
+      "interest was too high"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 4_names_swapped": [
+    [
+      "Jamil",
+      "said",
+      "interest was too high"
+    ]
+  ]
+}
