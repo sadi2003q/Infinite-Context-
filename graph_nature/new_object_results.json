@@ -1,0 +1,2332 @@
+{
+  "qwen/qwen3.8-27b | 1 | 1_original": [
+    [
+      "laptop",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 1 | 2_no_older_object": [
+    [
+      "laptop",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 1 | 3_older_is_plural": [
+    [
+      "laptop",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 1 | 4_objects_swapped": [
+    [
+      "phone",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 1_original": [
+    [
+      "mirror",
+      "arrive_on",
+      "Friday"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 2_no_older_object": [
+    [
+      "mirror",
+      "arrive_date",
+      "Friday"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 3_older_is_plural": [
+    [
+      "mirror",
+      "arrive_date",
+      "Friday"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 2 | 4_objects_swapped": [
+    [
+      "clock",
+      "arrive_on",
+      "Friday"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 1_original": [
+    [
+      "blender",
+      "stopped working",
+      "blender"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 2_no_older_object": [
+    [
+      "blender",
+      "stopped working",
+      "blender"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 3_older_is_plural": [
+    [
+      "blender",
+      "stopped working after",
+      "two days"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 3 | 4_objects_swapped": [
+    [
+      "kettle",
+      "stopped working",
+      "kettle"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 1_original": [
+    [
+      "scooter",
+      "has",
+      "small scratch"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 2_no_older_object": [
+    [
+      "scratch",
+      "has",
+      "scooter"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 3_older_is_plural": [
+    [
+      "scratch",
+      "has",
+      "scooter"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 4 | 4_objects_swapped": [
+    [
+      "scooter",
+      "has",
+      "small scratch"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 1_original": [
+    [
+      "the wardrobe",
+      "too wide for",
+      "the door"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 2_no_older_object": [
+    [
+      "wardrobe",
+      "too narrow for",
+      "door"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 3_older_is_plural": [
+    [
+      "wardrobe",
+      "too wide for",
+      "door"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 5 | 4_objects_swapped": [
+    [
+      "the sofa",
+      "too wide for",
+      "the door"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 1_original": [
+    [
+      "sweater",
+      "gave",
+      "uncle"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 2_no_older_object": [
+    [
+      "sweater",
+      "gave",
+      "uncle"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 3_older_is_plural": [
+    [
+      "sweater",
+      "gave",
+      "uncle"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 6 | 4_objects_swapped": [
+    [
+      "jacket",
+      "gave",
+      "uncle"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 1_original": [
+    [
+      "string",
+      "missing",
+      "violin"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 2_no_older_object": [
+    [
+      "string",
+      "missing",
+      "violin"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 3_older_is_plural": [
+    [
+      "string",
+      "missing",
+      "violin"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 7 | 4_objects_swapped": [
+    [
+      "string",
+      "missing",
+      "guitar"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 1_original": [
+    [
+      "Sohel's hands",
+      "fell from",
+      "printer"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 2_no_older_object": [
+    [
+      "Sohel's hands",
+      "fell from",
+      "printer"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 3_older_is_plural": [
+    [
+      "Sohel hands",
+      "fell from",
+      "printer"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 8 | 4_objects_swapped": [
+    [
+      "Sohel hands",
+      "fell from",
+      "camera"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 1_original": [
+    [
+      "bucket",
+      "made of",
+      "blue plastic"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 2_no_older_object": [
+    [
+      "bucket",
+      "made of",
+      "blue plastic"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 3_older_is_plural": [
+    [
+      "bucket",
+      "made of",
+      "blue plastic"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 9 | 4_objects_swapped": [
+    [
+      "basket",
+      "made of",
+      "blue plastic"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 1_original": [
+    [
+      "pillow",
+      "smell",
+      "soap"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 2_no_older_object": [
+    [
+      "air",
+      "smell",
+      "soap"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 3_older_is_plural": [
+    [
+      "socks",
+      "smell",
+      "soap"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 10 | 4_objects_swapped": [
+    [
+      "blanket",
+      "smell",
+      "soap"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 1_original": [
+    [
+      "backpack",
+      "received",
+      "Babul"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 2_no_older_object": [
+    [
+      "Imran",
+      "returned to",
+      "backpack"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 3_older_is_plural": [
+    [
+      "backpack",
+      "returned to",
+      "backpack"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 11 | 4_objects_swapped": [
+    [
+      "Imran",
+      "was returned to",
+      "the suitcase"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 1_original": [
+    [
+      "the truck",
+      "broke down",
+      "the truck"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 2_no_older_object": [
+    [
+      "truck",
+      "broke down",
+      "truck"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 3_older_is_plural": [
+    [
+      "truck",
+      "broke down",
+      "truck"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 12 | 4_objects_swapped": [
+    [
+      "tractor",
+      "broke down",
+      "tractor"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 1_original": [
+    [
+      "photograph",
+      "shows",
+      "river"
+    ],
+    [
+      "river",
+      "time_of",
+      "sunrise"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 2_no_older_object": [
+    [
+      "photograph",
+      "shows",
+      "river"
+    ],
+    [
+      "river",
+      "time_of",
+      "sunrise"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 3_older_is_plural": [
+    [
+      "a photograph",
+      "shows",
+      "a river"
+    ],
+    [
+      "a river",
+      "at",
+      "sunrise"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 13 | 4_objects_swapped": [
+    [
+      "painting",
+      "shows",
+      "river"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 1_original": [
+    [
+      "name",
+      "lacks",
+      "parcel"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 2_no_older_object": [
+    [
+      "name",
+      "lacks",
+      "parcel"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 3_older_is_plural": [
+    [
+      "name",
+      "lacks",
+      "parcel"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 14 | 4_objects_swapped": [
+    [
+      "name",
+      "lacks",
+      "letter"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 1_original": [
+    [
+      "pudding",
+      "needed",
+      "sugar"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 2_no_older_object": [
+    [
+      "pudding",
+      "needs",
+      "sugar"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 3_older_is_plural": [
+    [
+      "pudding",
+      "needed",
+      "sugar"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 15 | 4_objects_swapped": [
+    [
+      "cake",
+      "needed",
+      "sugar"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 1_original": [
+    [
+      "bracelet",
+      "made_of",
+      "silver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 2_no_older_object": [
+    [
+      "bracelet",
+      "material",
+      "silver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 3_older_is_plural": [
+    [
+      "bracelet",
+      "made_of",
+      "silver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 16 | 4_objects_swapped": [
+    [
+      "necklace",
+      "made_of",
+      "silver"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 1_original": [
+    [
+      "Rashid",
+      "felt",
+      "hammer"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 2_no_older_object": [
+    [
+      "Rashid",
+      "felt",
+      "hammer"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 3_older_is_plural": [
+    [
+      "Rashid",
+      "felt",
+      "hammer"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 17 | 4_objects_swapped": [
+    [
+      "drill",
+      "felt",
+      "Rashid"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 1_original": [
+    [
+      "balloon",
+      "landed in",
+      "tree"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 2_no_older_object": [
+    [
+      "balloon",
+      "landed in",
+      "tree"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 3_older_is_plural": [
+    [
+      "balloon",
+      "landed in",
+      "tree"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 18 | 4_objects_swapped": [
+    [
+      "kite",
+      "landed in",
+      "tree"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 1_original": [
+    [
+      "the evening",
+      "works only in",
+      "the television"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 2_no_older_object": [
+    [
+      "the television",
+      "works only in",
+      "the evening"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 3_older_is_plural": [
+    [
+      "the evening",
+      "works only in",
+      "the television"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 19 | 4_objects_swapped": [
+    [
+      "the evening",
+      "works only in",
+      "the radio"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 1_original": [
+    [
+      "curtain",
+      "has pattern",
+      "green leaves"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 2_no_older_object": [
+    [
+      "curtain",
+      "has pattern",
+      "green leaves"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 3_older_is_plural": [
+    [
+      "curtain",
+      "pattern",
+      "green leaves"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 20 | 4_objects_swapped": [
+    [
+      "carpet",
+      "has pattern",
+      "green leaves"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 1_original": [
+    [
+      "raft",
+      "carried",
+      "four people"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 2_no_older_object": [
+    [
+      "raft",
+      "carried",
+      "four people"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 3_older_is_plural": [
+    [
+      "raft",
+      "carried",
+      "four people"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 21 | 4_objects_swapped": [
+    [
+      "canoe",
+      "carried",
+      "four people"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 1_original": [
+    [
+      "lantern",
+      "burned until",
+      "morning"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 2_no_older_object": [
+    [
+      "lantern",
+      "end_time",
+      "morning"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 3_older_is_plural": [
+    [
+      "lantern",
+      "burned until",
+      "morning"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 22 | 4_objects_swapped": [
+    [
+      "candle",
+      "burned until",
+      "morning"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 1_original": [
+    [
+      "jersey",
+      "displayed_on_back_of",
+      "seven"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 2_no_older_object": [
+    [
+      "jersey",
+      "on back of",
+      "seven"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 3_older_is_plural": [
+    [
+      "jersey",
+      "displayed_on_back",
+      "seven"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 23 | 4_objects_swapped": [
+    [
+      "helmet",
+      "displayed_on",
+      "seven"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 1_original": [
+    [
+      "freezer",
+      "uses",
+      "electricity"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 2_no_older_object": [
+    [
+      "freezer",
+      "uses",
+      "electricity"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 3_older_is_plural": [
+    [
+      "freezer",
+      "uses",
+      "electricity"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 24 | 4_objects_swapped": [
+    [
+      "fridge",
+      "uses",
+      "electricity"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 1_original": [
+    [
+      "fountain",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 2_no_older_object": [
+    [
+      "fountain",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 3_older_is_plural": [
+    [
+      "fountain",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 25 | 4_objects_swapped": [
+    [
+      "statue",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 1_original": [
+    [
+      "cinema",
+      "has",
+      "three floors"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 2_no_older_object": [
+    [
+      "cinema",
+      "has",
+      "three floors"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 3_older_is_plural": [
+    [
+      "cinema",
+      "has",
+      "three floors"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 26 | 4_objects_swapped": [
+    [
+      "hotel",
+      "has",
+      "three floors"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 1_original": [
+    [
+      "tunnel",
+      "has length",
+      "two kilometres"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 2_no_older_object": [
+    [
+      "tunnel",
+      "has length",
+      "two kilometres"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 3_older_is_plural": [
+    [
+      "tunnel",
+      "has length",
+      "two kilometres"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 27 | 4_objects_swapped": [
+    [
+      "bridge",
+      "has length",
+      "two kilometres"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 1_original": [
+    [
+      "poem",
+      "story_of",
+      "lost child"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 2_no_older_object": [
+    [
+      "poem",
+      "story_of",
+      "lost child"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 3_older_is_plural": [
+    [
+      "poem",
+      "story_of",
+      "lost child"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 28 | 4_objects_swapped": [
+    [
+      "novel",
+      "story_of",
+      "lost child"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 1_original": [
+    [
+      "scarf",
+      "lost",
+      "colour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 2_no_older_object": [
+    [
+      "scarf",
+      "lost",
+      "colour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 3_older_is_plural": [
+    [
+      "scarf",
+      "lost",
+      "colour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 29 | 4_objects_swapped": [
+    [
+      "shirt",
+      "lost",
+      "colour"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 1_original": [
+    [
+      "notebook",
+      "picture_on_front_of",
+      "tiger"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 2_no_older_object": [
+    [
+      "notebook",
+      "picture_on_front_of",
+      "tiger"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 3_older_is_plural": [
+    [
+      "notebook",
+      "picture_on_front_of",
+      "tiger"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 30 | 4_objects_swapped": [
+    [
+      "calendar",
+      "picture_on_front_of",
+      "tiger"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 1_original": [
+    [
+      "melon",
+      "weighed",
+      "five kilos"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 2_no_older_object": [
+    [
+      "melon",
+      "weighs",
+      "five kilos"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 3_older_is_plural": [
+    [
+      "melon",
+      "weighed",
+      "five kilos"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 31 | 4_objects_swapped": [
+    [
+      "pumpkin",
+      "weighed",
+      "five kilos"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 1_original": [
+    [
+      "the camel",
+      "ran away",
+      "the camel"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 2_no_older_object": [
+    [
+      "camel",
+      "ran away on",
+      "second day"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 3_older_is_plural": [
+    [
+      "camel",
+      "ran away on",
+      "second day"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 32 | 4_objects_swapped": [
+    [
+      "the horse",
+      "ran away",
+      "the horse"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 1_original": [
+    [
+      "strangers",
+      "come",
+      "strangers"
+    ],
+    [
+      "rabbit",
+      "hides",
+      "rabbit"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 2_no_older_object": [
+    [
+      "strangers",
+      "come",
+      "strangers"
+    ],
+    [
+      "rabbit",
+      "hide",
+      "rabbit"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 3_older_is_plural": [
+    [
+      "strangers",
+      "come",
+      "strangers"
+    ],
+    [
+      "rabbit",
+      "hides",
+      "rabbit"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 33 | 4_objects_swapped": [
+    [
+      "parrot",
+      "come",
+      "strangers"
+    ],
+    [
+      "parrot",
+      "hides",
+      "parrot"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 1_original": [
+    [
+      "desk",
+      "wobbles",
+      "desk"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 2_no_older_object": [
+    [
+      "desk",
+      "wobbles",
+      "desk"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 3_older_is_plural": [
+    [
+      "desk",
+      "wobbles",
+      "desk"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 34 | 4_objects_swapped": [
+    [
+      "chair",
+      "wobbles",
+      "chair"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 1_original": [
+    [
+      "hole",
+      "has",
+      "hammock"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 2_no_older_object": [
+    [
+      "hammock",
+      "has",
+      "middle"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 3_older_is_plural": [
+    [
+      "hammock",
+      "has",
+      "hole"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 35 | 4_objects_swapped": [
+    [
+      "hole",
+      "has",
+      "tent"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 1_original": [
+    [
+      "the newsletter",
+      "gives",
+      "the dates of every event"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 2_no_older_object": [
+    [
+      "newsletter",
+      "gives",
+      "dates of every event"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 3_older_is_plural": [
+    [
+      "newsletter",
+      "gives",
+      "dates of every event"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 36 | 4_objects_swapped": [
+    [
+      "website",
+      "gives",
+      "dates of every event"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 1_original": [
+    [
+      "drone",
+      "follows",
+      "red light"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 2_no_older_object": [
+    [
+      "drone",
+      "follows",
+      "red light"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 3_older_is_plural": [
+    [
+      "drone",
+      "follows",
+      "red light"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 37 | 4_objects_swapped": [
+    [
+      "robot",
+      "follows",
+      "red light"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 1_original": [
+    [
+      "teapot",
+      "broke into",
+      "four pieces"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 2_no_older_object": [
+    [
+      "teapot",
+      "broke into",
+      "four pieces"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 3_older_is_plural": [
+    [
+      "teapot",
+      "broke into",
+      "four pieces"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 38 | 4_objects_swapped": [
+    [
+      "vase",
+      "broke into",
+      "four pieces"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 1_original": [
+    [
+      "Babul expectation",
+      "cost less than",
+      "wheelbarrow"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 2_no_older_object": [
+    [
+      "Babul's expectation",
+      "cost less than",
+      "the wheelbarrow"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 3_older_is_plural": [
+    [
+      "Babul expectation",
+      "cost less than",
+      "wheelbarrow"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 39 | 4_objects_swapped": [
+    [
+      "Babul",
+      "cost_less_than_expected",
+      "ladder"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 1_original": [
+    [
+      "passport",
+      "under",
+      "seat"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 2_no_older_object": [
+    [
+      "passport",
+      "under",
+      "seat"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 3_older_is_plural": [
+    [
+      "passport",
+      "under",
+      "seat"
+    ]
+  ],
+  "qwen/qwen3.8-27b | 40 | 4_objects_swapped": [
+    [
+      "ticket",
+      "under",
+      "seat"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 1_original": [
+    [
+      "laptop",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 2_no_older_object": [
+    [
+      "laptop",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 3_older_is_plural": [
+    [
+      "laptop",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "openai/gpt-oss-20b | 1 | 4_objects_swapped": [
+    [
+      "phone",
+      "has",
+      "powerful screen"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 1_original": [
+    [
+      "mirror",
+      "will arrive",
+      "Friday"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 2_no_older_object": [
+    [
+      "mirror",
+      "will arrive",
+      "Friday"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 3_older_is_plural": [
+    [
+      "mirror",
+      "will arrive",
+      "Friday"
+    ]
+  ],
+  "openai/gpt-oss-20b | 2 | 4_objects_swapped": [
+    [
+      "clock",
+      "will arrive",
+      "Friday"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 1_original": [
+    [
+      "kettle",
+      "stopped working",
+      "after two days"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 2_no_older_object": [
+    [
+      "blender",
+      "stopped working",
+      "after two days"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 3_older_is_plural": [
+    [
+      "blender",
+      "stopped working",
+      "after two days"
+    ]
+  ],
+  "openai/gpt-oss-20b | 3 | 4_objects_swapped": [
+    [
+      "kettle",
+      "stopped working",
+      "after two days"
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 1_original": [
+    [
+      "bicycle",
+      "had",
+      "small scratch on one side"
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 2_no_older_object": [
+    [
+      "scooter",
+      "had",
+      "a small scratch on one side"
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 3_older_is_plural": [
+    [
+      "boots",
+      "had",
+      "small scratch on one side"
+    ]
+  ],
+  "openai/gpt-oss-20b | 4 | 4_objects_swapped": [
+    [
+      "The scooter",
+      "had",
+      "a small scratch on one side"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 1_original": [
+    [
+      "sofa",
+      "was too wide for",
+      "door"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 2_no_older_object": [
+    [
+      "wardrobe",
+      "was too wide for",
+      "door"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 3_older_is_plural": [
+    [
+      "wardrobe",
+      "was too wide for",
+      "door"
+    ]
+  ],
+  "openai/gpt-oss-20b | 5 | 4_objects_swapped": [
+    [
+      "sofa",
+      "was too wide for",
+      "door"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 1_original": [
+    [
+      "sweater",
+      "was",
+      "present from an uncle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 2_no_older_object": [
+    [
+      "sweater",
+      "was",
+      "present from an uncle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 3_older_is_plural": [
+    [
+      "present",
+      "was",
+      "from an uncle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 6 | 4_objects_swapped": [
+    [
+      "jacket",
+      "was",
+      "present from an uncle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 1_original": [
+    [
+      "violin",
+      "missing",
+      "one string"
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 2_no_older_object": [
+    [
+      "violin",
+      "missing",
+      "one string"
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 3_older_is_plural": [
+    [
+      "violin",
+      "missing",
+      "one string"
+    ]
+  ],
+  "openai/gpt-oss-20b | 7 | 4_objects_swapped": [
+    [
+      "guitar",
+      "missing",
+      "one string"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 1_original": [
+    [
+      "camera",
+      "fell",
+      "Sohel's hands"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 2_no_older_object": [
+    [
+      "printer",
+      "fell",
+      "ground"
+    ],
+    [
+      "printer",
+      "fell_from",
+      "Sohel's hands"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 3_older_is_plural": [
+    [
+      "printer",
+      "fell_from",
+      "Sohel's hands"
+    ]
+  ],
+  "openai/gpt-oss-20b | 8 | 4_objects_swapped": [
+    [
+      "camera",
+      "fell_from",
+      "Sohel's hands"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 1_original": [
+    [
+      "bucket",
+      "made_of",
+      "blue plastic"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 2_no_older_object": [
+    [
+      "bucket",
+      "was made of",
+      "blue plastic"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 3_older_is_plural": [
+    [
+      "bucket",
+      "made_of",
+      "blue plastic"
+    ]
+  ],
+  "openai/gpt-oss-20b | 9 | 4_objects_swapped": [
+    [
+      "bucket",
+      "made_of",
+      "blue plastic"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 1_original": [
+    [
+      "pillow",
+      "smelled_of",
+      "soap"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 2_no_older_object": [
+    [
+      "blanket",
+      "smelled_of",
+      "soap"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 3_older_is_plural": [
+    [
+      "blanket",
+      "smelled_of",
+      "soap"
+    ]
+  ],
+  "openai/gpt-oss-20b | 10 | 4_objects_swapped": [
+    [
+      "blanket",
+      "smelled_of",
+      "soap"
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 1_original": [
+    [
+      "backpack",
+      "returned_to",
+      "Imran"
+    ],
+    [
+      "backpack",
+      "returned_on",
+      "next_day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 2_no_older_object": [
+    [
+      "backpack",
+      "was returned to",
+      "Imran"
+    ],
+    [
+      "backpack",
+      "was returned next day",
+      ""
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 3_older_is_plural": [
+    [
+      "backpack",
+      "returned_to",
+      "Imran"
+    ]
+  ],
+  "openai/gpt-oss-20b | 11 | 4_objects_swapped": [
+    [
+      "suitcase",
+      "returned_to",
+      "Imran"
+    ],
+    [
+      "suitcase",
+      "returned_time",
+      "next_day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 1_original": [
+    [
+      "tractor",
+      "broke down on",
+      "first morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 2_no_older_object": [
+    [
+      "truck",
+      "broke down",
+      "first morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 3_older_is_plural": [
+    [
+      "truck",
+      "broke down",
+      "first morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 12 | 4_objects_swapped": [
+    [
+      "tractor",
+      "broke down",
+      "first morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 1_original": [
+    [
+      "photograph",
+      "shows",
+      "river at sunrise"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 2_no_older_object": [
+    [
+      "photograph",
+      "shows",
+      "river at sunrise"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 3_older_is_plural": [
+    [
+      "photograph",
+      "shows",
+      "river at sunrise"
+    ]
+  ],
+  "openai/gpt-oss-20b | 13 | 4_objects_swapped": [
+    [
+      "the photograph",
+      "shows",
+      "a river at sunrise"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 1_original": [
+    [
+      "parcel",
+      "had",
+      "no name on the front"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 2_no_older_object": [
+    [
+      "parcel",
+      "lacked name on front",
+      "no name"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 3_older_is_plural": [
+    [
+      "parcel",
+      "had",
+      "no name on the front"
+    ]
+  ],
+  "openai/gpt-oss-20b | 14 | 4_objects_swapped": [
+    [
+      "parcel",
+      "had",
+      "no name on the front"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 1_original": [
+    [
+      "pudding",
+      "needed",
+      "more sugar"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 2_no_older_object": [
+    [
+      "pudding",
+      "needed",
+      "sugar"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 3_older_is_plural": [
+    [
+      "pudding",
+      "needed",
+      "more sugar"
+    ]
+  ],
+  "openai/gpt-oss-20b | 15 | 4_objects_swapped": [
+    [
+      "cake",
+      "needed",
+      "more sugar"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 1_original": [
+    [
+      "bracelet",
+      "made_of",
+      "silver"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 2_no_older_object": [
+    [
+      "bracelet",
+      "made_of",
+      "silver"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 3_older_is_plural": [
+    [
+      "bracelet",
+      "made_of",
+      "silver"
+    ]
+  ],
+  "openai/gpt-oss-20b | 16 | 4_objects_swapped": [
+    [
+      "bracelet",
+      "made_of",
+      "silver"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 1_original": [
+    [
+      "hammer",
+      "felt",
+      "heavy"
+    ],
+    [
+      "hammer",
+      "heavy_for",
+      "Rashid"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 2_no_older_object": [
+    [
+      "hammer",
+      "felt",
+      "heavy"
+    ],
+    [
+      "hammer",
+      "heavy_for",
+      "Rashid"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 3_older_is_plural": [
+    [
+      "hammer",
+      "felt",
+      "too heavy for Rashid"
+    ]
+  ],
+  "openai/gpt-oss-20b | 17 | 4_objects_swapped": [
+    [
+      "drill",
+      "felt heavy for",
+      "Rashid"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 1_original": [
+    [
+      "balloon",
+      "landed",
+      "tree"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 2_no_older_object": [
+    [
+      "balloon",
+      "landed",
+      "tree"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 3_older_is_plural": [
+    [
+      "balloon",
+      "landed_in",
+      "tree"
+    ]
+  ],
+  "openai/gpt-oss-20b | 18 | 4_objects_swapped": [
+    [
+      "balloon",
+      "landed",
+      "tree"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 1_original": [
+    [
+      "radio",
+      "works_in",
+      "evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 2_no_older_object": [
+    [
+      "a television",
+      "works only in",
+      "the evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 3_older_is_plural": [
+    [
+      "television",
+      "works_in",
+      "evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 19 | 4_objects_swapped": [
+    [
+      "television",
+      "works_in",
+      "evening"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 1_original": [
+    [
+      "curtain",
+      "has",
+      "pattern of green leaves"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 2_no_older_object": [
+    [
+      "curtain",
+      "has pattern",
+      "green leaves"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 3_older_is_plural": [
+    [
+      "curtain",
+      "has",
+      "pattern of green leaves"
+    ]
+  ],
+  "openai/gpt-oss-20b | 20 | 4_objects_swapped": [
+    [
+      "curtain",
+      "has pattern",
+      "green leaves"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 1_original": [
+    [
+      "raft",
+      "carried",
+      "four people across the river"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 2_no_older_object": [
+    [
+      "raft",
+      "carried",
+      "four people across the river"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 3_older_is_plural": [
+    [
+      "raft",
+      "carried",
+      "four people"
+    ],
+    [
+      "raft",
+      "carried",
+      "river"
+    ]
+  ],
+  "openai/gpt-oss-20b | 21 | 4_objects_swapped": [
+    [
+      "canoe",
+      "carried",
+      "four people"
+    ],
+    [
+      "canoe",
+      "moved",
+      "across the river"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 1_original": [
+    [
+      "lantern",
+      "burned_until",
+      "morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 2_no_older_object": [
+    [
+      "lantern",
+      "burned",
+      "until morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 3_older_is_plural": [
+    [
+      "lantern",
+      "burned",
+      "until morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 22 | 4_objects_swapped": [
+    [
+      "candle",
+      "burned until",
+      "morning"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 1_original": [
+    [
+      "helmet",
+      "had",
+      "number seven on the back"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 2_no_older_object": [
+    [
+      "jersey",
+      "had",
+      "number seven on the back"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 3_older_is_plural": [
+    [
+      "jersey",
+      "had",
+      "number seven on the back"
+    ]
+  ],
+  "openai/gpt-oss-20b | 23 | 4_objects_swapped": [
+    [
+      "jersey",
+      "had",
+      "number seven on the back"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 1_original": [
+    [
+      "freezer",
+      "uses",
+      "very little electricity"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 2_no_older_object": [
+    [
+      "freezer",
+      "uses",
+      "very little electricity"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 3_older_is_plural": [
+    [
+      "freezer",
+      "uses",
+      "very little electricity"
+    ]
+  ],
+  "openai/gpt-oss-20b | 24 | 4_objects_swapped": [
+    [
+      "fridge",
+      "uses",
+      "very little electricity"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 1_original": [
+    [
+      "the statue",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 2_no_older_object": [
+    [
+      "fountain",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 3_older_is_plural": [
+    [
+      "fountain",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "openai/gpt-oss-20b | 25 | 4_objects_swapped": [
+    [
+      "the statue",
+      "cost",
+      "two million taka"
+    ]
+  ],
+  "openai/gpt-oss-20b | 26 | 1_original": [
+    [
+      "The hotel",
+      "has",
+      "three floors"
+    ]
+  ],
+  "openai/gpt-oss-20b | 26 | 2_no_older_object": [
+    [
+      "cinema",
+      "has",
+      "three floors"
+    ]
+  ],
+  "openai/gpt-oss-20b | 26 | 3_older_is_plural": [
+    [
+      "cinema",
+      "has",
+      "three floors"
+    ]
+  ],
+  "openai/gpt-oss-20b | 26 | 4_objects_swapped": [
+    [
+      "The cinema",
+      "has",
+      "three floors"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 1_original": [
+    [
+      "The bridge",
+      "is",
+      "two kilometres long"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 2_no_older_object": [
+    [
+      "tunnel",
+      "length",
+      "two kilometres"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 3_older_is_plural": [
+    [
+      "tunnel",
+      "length",
+      "two kilometres"
+    ]
+  ],
+  "openai/gpt-oss-20b | 27 | 4_objects_swapped": [
+    [
+      "The tunnel",
+      "is",
+      "two kilometres long"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 1_original": [
+    [
+      "The novel",
+      "tells",
+      "story of a lost child"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 2_no_older_object": [
+    [
+      "poem",
+      "tells",
+      "story"
+    ],
+    [
+      "story",
+      "about",
+      "lost child"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 3_older_is_plural": [
+    [
+      "poem",
+      "tells",
+      "story of a lost child"
+    ]
+  ],
+  "openai/gpt-oss-20b | 28 | 4_objects_swapped": [
+    [
+      "Poem",
+      "tells",
+      "story of a lost child"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 1_original": [
+    [
+      "scarf",
+      "lost",
+      "colour"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 2_no_older_object": [
+    [
+      "scarf",
+      "lost",
+      "colour"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 3_older_is_plural": [
+    [
+      "scarf",
+      "lost",
+      "colour"
+    ]
+  ],
+  "openai/gpt-oss-20b | 29 | 4_objects_swapped": [
+    [
+      "the scarf",
+      "lost",
+      "colour"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 1_original": [
+    [
+      "calendar",
+      "has",
+      "picture of a tiger"
+    ],
+    [
+      "picture of a tiger",
+      "is on",
+      "the front"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 2_no_older_object": [
+    [
+      "notebook",
+      "has",
+      "picture of a tiger on the front"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 3_older_is_plural": [
+    [
+      "notebook",
+      "has",
+      "picture of a tiger on the front"
+    ]
+  ],
+  "openai/gpt-oss-20b | 30 | 4_objects_swapped": [
+    [
+      "notebook",
+      "has",
+      "picture of a tiger on the front"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 1_original": [
+    [
+      "melon",
+      "weighed",
+      "five kilos"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 2_no_older_object": [
+    [
+      "melon",
+      "weighed",
+      "five kilos"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 3_older_is_plural": [
+    [
+      "melon",
+      "weighed",
+      "five kilos"
+    ]
+  ],
+  "openai/gpt-oss-20b | 31 | 4_objects_swapped": [
+    [
+      "pumpkin",
+      "weighed",
+      "five kilos"
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 1_original": [
+    [
+      "camel",
+      "ran away on",
+      "second day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 2_no_older_object": [
+    [
+      "camel",
+      "ran",
+      "second day"
+    ],
+    [
+      "camel",
+      "ran away",
+      ""
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 3_older_is_plural": [
+    [
+      "camel",
+      "ran away",
+      "second day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 32 | 4_objects_swapped": [
+    [
+      "camel",
+      "ran away",
+      "second day"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 1_original": [
+    [
+      "rabbit",
+      "hides",
+      "strangers"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 2_no_older_object": [
+    [
+      "rabbit",
+      "hides",
+      "strangers"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 3_older_is_plural": [
+    [
+      "rabbit",
+      "hides",
+      "strangers come"
+    ]
+  ],
+  "openai/gpt-oss-20b | 33 | 4_objects_swapped": [
+    [
+      "parrot",
+      "hides",
+      "strangers"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 1_original": [
+    [
+      "chair",
+      "wobbles",
+      "a little"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 2_no_older_object": [
+    [
+      "desk",
+      "wobbles",
+      "a little"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 3_older_is_plural": [
+    [
+      "desk",
+      "wobbles",
+      "slightly"
+    ]
+  ],
+  "openai/gpt-oss-20b | 34 | 4_objects_swapped": [
+    [
+      "chair",
+      "wobbles",
+      "little"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 1_original": [
+    [
+      "hammock",
+      "had",
+      "hole in the middle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 2_no_older_object": [
+    [
+      "hammock",
+      "had",
+      "hole in the middle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 3_older_is_plural": [
+    [
+      "hammock",
+      "had",
+      "hole in the middle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 35 | 4_objects_swapped": [
+    [
+      "hammock",
+      "had",
+      "hole in the middle"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 1_original": [
+    [
+      "The website",
+      "provides",
+      "the dates of every event"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 2_no_older_object": [
+    [
+      "newsletter",
+      "gives",
+      "dates of every event"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 3_older_is_plural": [
+    [
+      "newsletter",
+      "gives",
+      "dates of every event"
+    ]
+  ],
+  "openai/gpt-oss-20b | 36 | 4_objects_swapped": [
+    [
+      "website",
+      "gives",
+      "dates of every event"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 1_original": [
+    [
+      "the robot",
+      "follows",
+      "a red light"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 2_no_older_object": [
+    [
+      "drone",
+      "follows",
+      "red light"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 3_older_is_plural": [
+    [
+      "drone",
+      "follows",
+      "red light"
+    ]
+  ],
+  "openai/gpt-oss-20b | 37 | 4_objects_swapped": [
+    [
+      "drone",
+      "follows",
+      "red light"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 1_original": [
+    [
+      "teapot",
+      "broke_into",
+      "four pieces"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 2_no_older_object": [
+    [
+      "teapot",
+      "broke",
+      "four pieces"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 3_older_is_plural": [
+    [
+      "teapot",
+      "broke",
+      "four pieces"
+    ]
+  ],
+  "openai/gpt-oss-20b | 38 | 4_objects_swapped": [
+    [
+      "vase",
+      "broke_into",
+      "four pieces"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 1_original": [
+    [
+      "wheelbarrow",
+      "was cheaper than",
+      "Babul's expectation"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 2_no_older_object": [
+    [
+      "wheelbarrow",
+      "cheaper_than",
+      "Babul_expected"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 3_older_is_plural": [
+    [
+      "wheelbarrow",
+      "cheaper_than",
+      "Babul_expected"
+    ]
+  ],
+  "openai/gpt-oss-20b | 39 | 4_objects_swapped": [
+    [
+      "ladder",
+      "cheaper_than",
+      "Babul_expected"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 1_original": [
+    [
+      "passport",
+      "was found",
+      "under a seat"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 2_no_older_object": [
+    [
+      "passport",
+      "was found",
+      "under a seat"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 3_older_is_plural": [
+    [
+      "passport",
+      "was found",
+      "under a seat"
+    ]
+  ],
+  "openai/gpt-oss-20b | 40 | 4_objects_swapped": [
+    [
+      "ticket",
+      "was found",
+      "under a seat"
+    ]
+  ]
+}
