@@ -1,0 +1,343 @@
+﻿line_number,previous_lines,current_line,facts,right_answer,result,note,marked_by
+4,"Jolene: Hi Deb! Good to meet you! Yeah, my week's been busy. I finished an electrical engineering project last week - took a lot of work, but it's done now. Anything fun happening for you?
+Deborah: Congrats! Last week I visited a place that holds a lot of memories for me. It was my mother`s old house.
+Jolene: Why does it hold such special memories for you?
+","Deborah: It was full of memories, she passed away a few years ago. This is our last photo together. [shares an image: a photo of a woman in a wheelchair hugging a woman in a wheelchair]","memories -> full of -> Deborah's mother's old house
+Deborah's mother -> passed away -> a few years ago
+the shared image -> last photo together -> Deborah and Deborah's mother
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+5,"Deborah: Congrats! Last week I visited a place that holds a lot of memories for me. It was my mother`s old house.
+Jolene: Why does it hold such special memories for you?
+Deborah: It was full of memories, she passed away a few years ago. This is our last photo together. [shares an image: a photo of a woman in a wheelchair hugging a woman in a wheelchair]
+","Jolene: Sorry about your loss, Deb. My mother also passed away last year. This is my room in her house, I also have many memories there. Is there anything special about it you remember? [shares an image: a photo of a room with a bench and a window]","Jolene -> lost -> Deborah
+Jolene -> sent condolences to -> Jolene
+Jolene -> is mother of -> Jolene
+Jolene -> passed away -> Jolene
+Jolene -> is in -> Jolene
+Jolene -> is in -> Jolene
+Jolene -> has memories in -> Jolene
+Jolene -> asked about -> Jolene
+Jolene -> shared image of -> Jolene
+Jolene -> contains -> Jolene
+Jolene -> contains -> Jolene
+",Deborah's mother's house,missing,The house is not in any fact; most facts say Jolene on both sides,"Claude, confirmed by Sadi (30 December 2026)"
+6,"Jolene: Why does it hold such special memories for you?
+Deborah: It was full of memories, she passed away a few years ago. This is our last photo together. [shares an image: a photo of a woman in a wheelchair hugging a woman in a wheelchair]
+Jolene: Sorry about your loss, Deb. My mother also passed away last year. This is my room in her house, I also have many memories there. Is there anything special about it you remember? [shares an image: a photo of a room with a bench and a window]
+","Deborah: My mom's house had a special bench near the window. She loved to sit there every morning and take in the view. I come to sit here sometimes, it helps me stay connected to her.","special bench -> had -> Deborah's mom's house
+special bench -> near -> window
+Deborah's mom -> loved to sit on -> special bench
+Deborah's mom sitting on special bench -> time -> every morning
+Deborah's mom -> take in -> view
+Deborah -> sit on -> special bench
+sitting on special bench -> helps stay connected to -> Deborah
+Deborah -> connected to -> Deborah's mom
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+7,"Deborah: It was full of memories, she passed away a few years ago. This is our last photo together. [shares an image: a photo of a woman in a wheelchair hugging a woman in a wheelchair]
+Jolene: Sorry about your loss, Deb. My mother also passed away last year. This is my room in her house, I also have many memories there. Is there anything special about it you remember? [shares an image: a photo of a room with a bench and a window]
+Deborah: My mom's house had a special bench near the window. She loved to sit there every morning and take in the view. I come to sit here sometimes, it helps me stay connected to her.
+","Jolene: Staying connected is super important. Do you have something to remember her by? This pendant reminds me of my mother, she gave it to me in 2010  in Paris. [shares an image: a photo of a heart shaped pendant with a bird on it]","staying connected -> values -> Jolene
+pendant -> owns -> Jolene
+pendant -> reminds -> Jolene's mother
+Jolene's mother -> gave -> Jolene
+Jolene's mother -> gave -> 2010
+Jolene's mother -> gave -> Paris
+pendant -> shape -> heart shaped
+pendant -> features -> bird
+",Jolene's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+34,"Jolene: Must be great to have that place where you feel connected to her.
+Deborah: Yeah, it's special. I can feel her presence when I sit there and it comforts me. [shares an image: a photo of a window seat in a room with a window]
+Jolene: Wow, it sounds like that spot holds a lot of sentimental value. Does it bring back any special memories?
+","Deborah: Yeah, Jolene. She'd sit there every night with a book and a smile, reading was one of her hobbies. It was one of her favorite places in the house.  [shares an image: a photo of a view of the sky from an airplane window]","Deborah -> addressed by -> Jolene
+Deborah's mother -> sat in -> window seat
+Deborah's mother -> frequency of sitting -> every night
+Deborah's mother -> held while sitting -> book
+Deborah's mother -> displayed while sitting -> smile
+Deborah's mother -> was a hobby of -> reading
+window seat -> contained -> house
+window seat -> was -> favorite place
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+104,"Jolene: It's amazing how something so small can have such a big impact, huh?
+Deborah: Yeah, even small things like this can make a big difference. It's a reminder of all the love and strength we have inside, connecting us to people we've lost and comforting us.
+Jolene: It can keep them close in our hearts every day.
+",Deborah: Anna also has a pendant that she wears in memory of her mother! This also brought us closer.,"Anna -> has -> Anna
+Anna -> wears -> pendant
+pendant -> memory of -> mother
+pendant -> brought closer -> Deborah
+pendant -> brought closer -> Anna
+",Anna,right,"Anna is right, but whose 'mother' is not said","Claude, confirmed by Sadi (30 December 2026)"
+146,"Deborah: Hey Jolene! Great to hear from you. Taking a break is key. How have those practices been helping with everything?
+Jolene: They seriously saved me. I chill out and gain perspective when I do yoga. Afterward, I'm more alert and motivated. Here is my last photo. [shares an image: a photo of a woman sitting on a yoga mat doing a yoga pose]
+Deborah: Wow, cool that yoga has been helping you out! Do they also do yoga with you? Does your partner do yoga with you?
+","Jolene: He started joining me sometimes, which is nice for bonding and relaxing. It's brought us closer. This is just our random photo. [shares an image: a photo of a man and a woman holding hands with rings on them]","Jolene partner -> joins -> Jolene
+Jolene partner joining Jolene -> helps with -> bonding
+Jolene partner joining Jolene -> helps with -> relaxing
+Jolene partner joining Jolene -> brings closer -> Jolene and Jolene partner
+shared image -> shows -> Jolene and Jolene partner
+shared image -> depicts -> holding hands
+shared image -> depicts -> wearing rings
+",Jolene's partner,right,,"Claude, confirmed by Sadi (30 December 2026)"
+172,"Deborah: I also did the same, it helped me reset my mind. How does it make you feel?
+Jolene: It's amazing how a few quiet moments can work wonders for the soul. [shares an image: a photo of a purse with a plant on a table]
+Deborah: Have you been able to get outside lately?
+",Jolene: I did take Seraphim to the park last Sunday. She loved it and here's a pic. [shares an image: a photo of a lizard laying on the ground surrounded by leaves],"Jolene -> took to -> park
+Jolene -> took to -> Seraphim
+Jolene -> time of visit -> last Sunday
+Seraphim -> time of visit -> park
+Seraphim -> loved -> park
+Jolene -> shared -> photo of a lizard laying on the ground surrounded by leaves
+",Seraphim,right,,"Claude, confirmed by Sadi (30 December 2026)"
+248,"Deborah: Hey Jolene! Great to see you! Had a blast biking nearby with my neighbor last week - was so freeing and beautiful. Checked out an art show with a friend today - really cool and inspiring stuff. Reminded me of my mom. [shares an image: a photo of a large brown and white photo of a person]
+Jolene: Hey Deborah! Sounds like you had a blast biking and at the art show. Your photo looks like you were really into it! Did it make you think profound thoughts?
+","Deborah: My mom was interested in art. She believed art could give out strong emotions and uniquely connect us. When I go to an art show, it's like we're still experiencing it together even though she's gone. It's hard but comforting.","Deborah's mom -> interested in -> art
+art -> give out -> strong emotions
+art -> connect -> us
+Deborah -> go to -> art show
+Deborah and Deborah's mom -> experience together -> art show
+Deborah's mom -> gone -> Deborah's mom
+Deborah's mom being gone -> hard for -> Deborah
+experiencing art show together -> comforting for -> Deborah
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+294,"Deborah: By the way, I tried a new pose - Dancer Pose (Natarajasana). Rate, did I succeed? [shares an image: a photo of a woman doing a yoga pose on the beach]
+Jolene: You are amazing as always! Here are new photos of Seraphim in the new aquarium that I bought the day before yesterday. [shares an image: a photo of a snake curled up in a plant filled area]
+Deborah: Where'd you get it? I'm always drawn to animals, they bring so much joy. What's its story?
+","Jolene: I got her last year, she's a great pet. She always cheers me up and brings a sense of peace. Spending time with her is so comforting.","Jolene -> acquired -> Seraphim
+Jolene -> time of acquisition -> last year
+Seraphim -> is -> pet
+Seraphim -> cheers up -> Jolene
+Seraphim -> brings -> sense of peace
+time spent with Seraphim -> is -> comforting
+",Seraphim,right,,"Claude, confirmed by Sadi (30 December 2026)"
+307,"Jolene: What's that statue in the picture?
+Deborah: It's a symbol of peace and enlightenment.
+Jolene: Wow, it looks gorgeous! I'd love to visit a retreat like that. It seems like the ideal spot to find peace and refreshment.
+",Deborah: It's perfect for reflecting and getting centered.,"the retreat -> is perfect for -> the retreat
+the retreat -> is enabled by -> reflecting
+the retreat -> is enabled by -> getting centered
+",the retreat,right,,"Claude, confirmed by Sadi (30 December 2026)"
+331,"Deborah: Thanks, Jolene! Your support means a lot to me. I'm here for you too. By the way, I noticed your pet in the picture. What made you decide to get a snake?
+Jolene: I was fascinated by reptiles, and it felt like the perfect pet for me. Taking care of it has been really calming, and it's a great way to connect with nature.
+Deborah: Glad you found something that gives you peace and calm. Do you have a favorite memory with ""it"" to share?
+","Jolene: I have lots of great memories, like our little 'snake adventure'. She got out and I spent hours searching, so relieved when I finally found her snuggling under the bed. It really showed how much I love her. [shares an image: a photo of a snake in a tank with sand and plants]","memories -> has -> Jolene
+memory -> is -> snake adventure
+snake -> got out -> snake
+Jolene -> spent hours searching -> Jolene
+Jolene -> found -> Jolene
+snake -> was snuggling under -> snake
+snake -> location -> bed
+Jolene -> loves -> Jolene
+Jolene -> object of love -> snake
+Jolene -> shares -> Jolene
+shared item -> type -> image
+image -> is -> photo
+photo -> depicts -> snake
+photo -> contains -> tank
+tank -> contains -> sand
+tank -> contains -> plants
+",Jolene's snake (name not said),right,Several facts have the same name on both sides,"Claude, confirmed by Sadi (30 December 2026)"
+333,"Deborah: Glad you found something that gives you peace and calm. Do you have a favorite memory with ""it"" to share?
+Jolene: I have lots of great memories, like our little 'snake adventure'. She got out and I spent hours searching, so relieved when I finally found her snuggling under the bed. It really showed how much I love her. [shares an image: a photo of a snake in a tank with sand and plants]
+Deborah: What was it like when you found her? I can imagine the relief!
+",Jolene: Seeing her snuggled under the bed made me feel so much love and gratitude. It made me realize how important she is to me.,"love -> felt -> Jolene
+gratitude -> felt -> Jolene
+importance of snake to Jolene -> realized -> Jolene
+",Jolene's snake (name not said),right,,"Claude, confirmed by Sadi (30 December 2026)"
+357,"Jolene: Your support means a lot. Susie really helps when times get tough. Pets have been great company. Video games have also been a nice distraction. [shares an image: a photo of a man holding a snake on his arm]
+Deborah: They can really provide love and comfort, especially during tough times. How did you come to have Susie?
+Jolene: I adopted her two years ago when I was feeling lonely and wanted some company.
+","Deborah: That's great, Jolene! Animals sure have a way of bringing us happiness. They understand us and provide us with comfort. Plus, having a pet teaches us responsibility. She came at the perfect time - cherish those moments with her and find strength in her presence.","Animals -> bring -> happiness
+Animals -> understand -> Deborah
+Animals -> provide -> comfort
+having a pet -> teach -> responsibility
+Susie -> came at -> perfect time
+Jolene -> cherish -> moments with Susie
+Jolene -> find -> strength
+strength -> in -> presence of Susie
+",Susie,right,,"Claude, confirmed by Sadi (30 December 2026)"
+402,"Deborah: Hey Jolene! Hope you're having a good one. Last Friday I told Anna the story of my life and they were super kind about it. It was so nice to have a meaningful connection. How's the mindfulness workshops and reading going? Need any help?
+","Jolene: Life's been hella busy since we last talked. I bought a console for my partner as a gift on the 17th and it's so much fun, he even managed to play it.! Engineering studies are still going strong too. Balance has been key for me lately. How about you? What's been up? [shares an image: a photo of a black xbox console with a yoda yoda figure next to it]","Jolene -> is -> Jolene
+Jolene life -> is -> busy
+Jolene -> bought -> Jolene
+console -> is -> console
+Jolene partner -> is -> Jolene partner
+console -> is -> gift
+Jolene console purchase -> on -> 17th
+console -> is -> fun
+Jolene partner -> played -> Jolene partner
+console -> is -> console
+Jolene engineering studies -> is -> strong
+balance -> is -> key
+balance -> for -> Jolene
+Jolene -> shared -> image
+image -> is -> photo
+console in photo -> is -> black xbox console
+figure in photo -> is -> yoda yoda figure
+yoda yoda figure -> next to -> black xbox console
+",Jolene's partner,right,"Person is right, but the game he played is lost","Claude, confirmed by Sadi (30 December 2026)"
+419,"Jolene: I'm a big fan of being outside too! It's so calming and refreshing. Do you have any special spots you like to go to?
+Deborah: I love going to this park near my house - it has a nice forest trail and a beach. It's a peaceful spot where I can do some yoga and reflect. There's also a special bench that holds special meaning to me.
+Jolene: Sounds lovely! Nature can be calming. What makes this bench special to you? [shares an image: a photo of a bench in a park with a tree in the background]
+",Deborah: It holds a lot of special memories for me and my mom - we would come here and chat about dreams and life. It's full of good moments.  [shares an image: a photo of a person sitting on a bench in a forest],"bench -> holds -> special memories
+special memories -> belongs to -> Deborah
+special memories -> belongs to -> Deborah's mom
+Deborah -> visited -> bench
+Deborah's mom -> visited -> bench
+Deborah -> discussed -> dreams
+Deborah's mom -> discussed -> dreams
+Deborah -> discussed -> life
+Deborah's mom -> discussed -> life
+bench -> contains -> good moments
+",the bench,right,,"Claude, confirmed by Sadi (30 December 2026)"
+420,"Deborah: I love going to this park near my house - it has a nice forest trail and a beach. It's a peaceful spot where I can do some yoga and reflect. There's also a special bench that holds special meaning to me.
+Jolene: Sounds lovely! Nature can be calming. What makes this bench special to you? [shares an image: a photo of a bench in a park with a tree in the background]
+Deborah: It holds a lot of special memories for me and my mom - we would come here and chat about dreams and life. It's full of good moments.  [shares an image: a photo of a person sitting on a bench in a forest]
+","Jolene: That's awesome, Deborah! What were some of your favorite memories with your mom at this spot? It looks super peaceful and pretty.","Jolene -> addressed -> Jolene
+Jolene -> addressed -> Deborah
+Jolene -> asked about -> favorite memories
+favorite memories -> associated with -> Deborah
+favorite memories -> associated with -> mom
+favorite memories -> associated with -> spot
+Jolene -> described as -> spot
+spot -> attribute -> peaceful
+Jolene -> described as -> spot
+spot -> attribute -> pretty
+",the spot in the park with the bench,unclear,"Only 'spot' is written, not which spot","Claude, confirmed by Sadi (30 December 2026)"
+429,"Deborah: Hey Jolene! Good to hear from you. That`s cool! Been thinking about a few big moments lately - went to a place that held a lot of memories for me. Sat on a bench where we used to chat and it brought back a lot of emotions.  [shares an image: a photo of a flower cart on a sidewalk with flowers in it]
+Jolene: Mostly happy or a bit of everything?
+Deborah: It was quite a mix, Jolene. I felt nostalgia and longing, but also grateful for the memories. It's amazing how a place can mean so much. I brought these flowers there. [shares an image: a photo of a vase of flowers on the ground in a street]
+",Jolene: Do you think she would like it?,"Jolene -> ask -> Jolene
+Jolene -> ask -> Deborah
+Deborah -> like -> flowers
+",Deborah's mother,wrong,Qwen wrote that Deborah likes the flowers,"Claude, confirmed by Sadi (30 December 2026)"
+430,"Jolene: Mostly happy or a bit of everything?
+Deborah: It was quite a mix, Jolene. I felt nostalgia and longing, but also grateful for the memories. It's amazing how a place can mean so much. I brought these flowers there. [shares an image: a photo of a vase of flowers on the ground in a street]
+Jolene: Do you think she would like it?
+","Deborah: Yeah, my mom really loved flowers. They always made her so happy. She appreciated the simple things in life.
+ [shares an image: a photo of a woman holding a bouquet of red roses]","Deborah's mom -> loved -> flowers
+flowers -> caused -> happiness
+Deborah's mom -> appreciated -> simple things in life
+woman in image -> held -> bouquet of red roses
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+431,"Deborah: It was quite a mix, Jolene. I felt nostalgia and longing, but also grateful for the memories. It's amazing how a place can mean so much. I brought these flowers there. [shares an image: a photo of a vase of flowers on the ground in a street]
+Jolene: Do you think she would like it?
+Deborah: Yeah, my mom really loved flowers. They always made her so happy. She appreciated the simple things in life.
+ [shares an image: a photo of a woman holding a bouquet of red roses]
+","Jolene: Wow, that's a great photo! How did she show you to appreciate it?","image -> is -> photo
+Jolene -> asked -> Jolene
+Deborah's mother -> showed -> Deborah's mother
+Deborah's mother -> taught -> appreciation
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+485,"Deborah: Taking breaks, doing some stretching/yoga, or just going for a walk is really helpful. And don't forget to get enough sleep and take time for self-care. Finding a balance between work and taking care of yourself is important. What self-care activities have you been doing lately?
+Jolene: I've been into yoga and meditation lately. It helps me recharge. Doing different poses relieves tension and calms my mind. I've already shared my newfound love for yoga with my partner, and we're planning to go on a meditation retreat together to enhance our practice together. [shares an image: a photo of a woman in a pink shirt doing a yoga pose]
+Deborah: Glad to hear that yoga is helping you rest and recharge. It's great for reflection and self-care. Do your snakes also enjoy it?
+",Jolene: My snakes just like watching me chill. But she's a great company and always brings a sense of calm.,"Jolene's snakes -> owns -> Jolene
+Jolene's snakes -> watches -> Jolene
+Jolene -> chills -> Jolene
+Jolene's snakes -> provides company to -> Jolene
+Jolene's snakes -> brings calm to -> Jolene
+",one of Jolene's snakes,unclear,"Qwen wrote all the snakes, not one","Claude, confirmed by Sadi (30 December 2026)"
+494,"Jolene: You're great for taming him. How did you get Luna?
+Deborah: I took Luna from the shelter.
+Jolene: It’s wonderful that you have become their loving owner!
+","Deborah: Yes, I really love cats, and they also need a home, love, and care! Moreover, Max is already old, he is 8 years old.","Deborah -> love -> cats
+cats -> need -> home
+cats -> need -> love
+cats -> need -> care
+Max -> is -> old
+Max -> is -> 8 years old
+",Max,right,,"Claude, confirmed by Sadi (30 December 2026)"
+496,"Jolene: It’s wonderful that you have become their loving owner!
+Deborah: Yes, I really love cats, and they also need a home, love, and care! Moreover, Max is already old, he is 8 years old.
+Jolene: How old is Luna?
+","Deborah: She is younger, she is 5 years old.","Luna -> age -> 5 years old
+",Luna,right,,"Claude, confirmed by Sadi (30 December 2026)"
+501,"Jolene: Hey Deborah, how's it going? Guess what? Yesterday my partner and I got back from an awesome trip to Rio de Janeiro- we checked out some cool yoga classes. [shares an image: a photo of a woman doing a yoga pose in a mirror]
+Deborah: That yoga pose looks great. Must've been a cool experience for the two of you. What did the trip teach you?
+Jolene: This country was awesome! It showed me different kinds of yoga and their backgrounds, which made me appreciate it even more. We visited a lot of delicious cafes! Have you ever been somewhere that was important to you?
+","Deborah: Yep, last month I visited my mom`s house which holds a special place in my heart. My mom had good and bad times there, but it's still a symbol of her strength and the love she shared with me. This is my husband in front of this house. [shares an image: a photo of a man standing in front of a house]","Deborah -> visited -> Deborah
+Deborah -> time of visit -> last month
+Deborah -> location visited -> Deborah's mom's house
+Deborah's mom's house -> holds special place in -> Deborah's heart
+Deborah's mom's house -> had good times in -> Deborah's mom
+Deborah's mom's house -> had bad times in -> Deborah's mom
+Deborah's mom's house -> symbol of -> Deborah's mom's strength
+Deborah's mom's house -> symbol of -> love Deborah's mom shared with Deborah
+image -> shown in image -> Deborah's husband
+Deborah's husband -> in front of -> Deborah's mom's house
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+534,"Jolene: Hey Deb, great to hear from you! I've been focusing on studying and my relationship with my partner. We're taking little trips to the beach, it's a great way to relax. How about you, anything new going on?
+Deborah: I was busy too - went to a community meetup last Friday. We shared stories and it was nice to feel how connected we are. It made me think about how important relationships are. How about you, how are things going in that area?
+Jolene: I'm really thankful for my significant other right now. It's great to have someone encouraging my goals! How are things with your friends and family? Any updates on that front?
+",Deborah: Relationships with family and friends are so vital. My yoga pals have been my second family - we've held each other up through a lot. The other day I found this old photo. That was when I first started doing yoga. My mum was my biggest fan and source of motivation. She'd often come to my classes with me. [shares an image: a photo of a woman sitting on a yoga mat with two children],"Deborah -> are vital to -> family and friends
+Deborah's yoga pals -> are -> second family
+Deborah's yoga pals -> held up -> each other
+Deborah -> found -> old photo
+Deborah -> started doing -> yoga
+Deborah's mum -> was -> biggest fan
+Deborah's mum -> was -> source of motivation
+Deborah's mum -> came to -> Deborah's yoga classes
+yoga mat -> is sitting on -> woman
+photo -> are in -> two children
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+578,"Deborah: Sounds good, Jolene! When did you have in mind? That cafe rocks.
+Jolene: How about Wednesday at 4? Can't wait to catch up over coffee! [shares an image: a photo of a person holding a cup of coffee in front of a bunch of flowers]
+Deborah: That pic looks so peaceful. Reminded me of a cool hidden coffee shop near me. Rate it! [shares an image: a photo of a group of people sitting at tables in a room]
+","Jolene: Tell me more about it when we meet, maybe next time we’ll be there.","Jolene -> said -> Jolene
+Jolene -> told -> Deborah
+Jolene -> told about -> hidden coffee shop
+Jolene -> told about hidden coffee shop at -> meeting
+Jolene -> suggested -> Jolene
+Jolene -> be at -> Jolene
+Jolene -> be at -> hidden coffee shop
+Jolene -> be at hidden coffee shop at -> next time
+",the hidden coffee shop near Deborah,right,,"Claude, confirmed by Sadi (30 December 2026)"
+623,"Jolene: In my room, I usually go to relax and feel at ease. After a busy day, it's my little haven for peace and rest - the perfect spot to relax and recharge.
+Deborah: Sounds like your room does the job. That's awesome.
+Jolene: Here are my pals keeping me company. [shares an image: a photo of a person holding a snake in a container]
+","Deborah: Hey, that's Susie or Seraphim? How long has he been hanging out with you?","snake -> is -> Susie
+snake -> is -> Seraphim
+Deborah -> asks -> Deborah
+snake -> is -> snake
+snake -> is with -> Jolene
+",the snake in the photo (Susie),right,Qwen wrote 'snake'; the line itself asks which one,"Claude, confirmed by Sadi (30 December 2026)"
+635,"Jolene: We tried a scuba diving lesson last Friday and had an awesome time! We found a cool dive spot we can explore together. Trying new things opens up a world of adventure - maybe one day I'll be a certified diver. Anything fun going on with you?
+Deborah: That sounds amazing, Jolene! I've been interested in underwater life, but I haven't had the chance to try scuba diving yet. Recently, I've been spending time remembering my mom. Last Sunday, I visited her old house and sat on a bench. It was a comforting experience, as if I could feel her presence guide me and remind me of her love.
+Jolene: Visiting your mom's old home sounds like it was really special. Is there something special you remember about her?
+","Deborah: Thanks, Jolene! It was really special. My mom had a big passion for cooking. She would make amazing meals for us, each one full of love and warmth. I can still remember the smell of her special dish, it would fill the house and bring us all together. [shares an image: a photo of a bowl of food with a spoon in it]","Deborah -> thanked by -> Jolene
+Deborah -> described as -> experience
+Deborah's mom -> had passion for -> cooking
+Deborah's mom -> made -> meals
+Deborah's mom -> made meals for -> Deborah and family
+meals -> filled with -> love and warmth
+Deborah -> remembers -> smell of special dish
+smell of special dish -> filled -> house
+smell of special dish -> brought together -> Deborah and family
+image -> shows -> bowl of food with a spoon
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+637,"Jolene: Visiting your mom's old home sounds like it was really special. Is there something special you remember about her?
+Deborah: Thanks, Jolene! It was really special. My mom had a big passion for cooking. She would make amazing meals for us, each one full of love and warmth. I can still remember the smell of her special dish, it would fill the house and bring us all together. [shares an image: a photo of a bowl of food with a spoon in it]
+Jolene: Mmm, that looks delicious, Deb! So sweet how cooking with your mom brought everyone together. What's your best memory of cooking with her?
+",Deborah: I loved it when she would bake pineapple birthday cakes for me when I was a kid. It always made me feel so special. [shares an image: a photo of a pineapple cake with a smiley face on it],"Deborah's mom -> baked -> pineapple birthday cakes
+Deborah's mom -> baked for -> Deborah
+Deborah -> was a kid when -> Deborah
+pineapple birthday cakes -> made Deborah feel -> special feeling
+shared image -> shows -> pineapple cake with a smiley face
+",Deborah's mother,right,,"Claude, confirmed by Sadi (30 December 2026)"
+663,,Deborah: I had a great time at the music festival with my pals! The vibes were unreal and the music was magical. It was so freeing to dance and bop around. Music brings us together and helps us show our feelings. It reminds me of my mom and her soothing voice when she'd sing lullabies to me. Lucky to have those memories!,"Deborah -> attended -> music festival
+Deborah -> attended with -> pals
+music festival -> were -> vibes
+vibes -> were -> unreal
+music festival -> was -> music
+music -> was -> magical
+Deborah -> danced -> Deborah
+Deborah -> bopped around -> Deborah
+dancing -> felt freeing -> Deborah
+bopping around -> felt freeing -> Deborah
+Music -> brings together -> people
+Music -> helps show -> feelings
+Music -> reminds of -> mom
+Music -> reminds of -> soothing voice
+mom -> sang -> lullabies
+mom -> sang to -> Deborah
+Deborah -> has -> memories
+",Deborah's mother,unclear,"Only 'mom' is written, not whose mom","Claude, confirmed by Sadi (30 December 2026)"
