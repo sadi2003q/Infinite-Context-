@@ -1,0 +1,12 @@
+,Medical A,Medical B,Medical C,Medical D
+Nodes,1933,1403,1465,1734
+Facts,1857,1105,1611,1488
+Facts left out (a name is empty),0,2,0,31
+Facts with a pronoun as a name (%),2.3,0.1,0.9,2.2
+Links per node,1.92,1.58,2.2,1.72
+Nodes with only one link (%),66.3,75.9,61.0,70.7
+Nodes seen in only one piece (%),89.7,90.6,83.7,90.0
+Facts that join an older node (%),42.2,34.8,54.3,37.8
+Links held by the two biggest nodes (%),2.4,2.5,3.5,2.0
+Biggest connected part (%),47.9,24.3,64.0,39.7
+"Same, without the two biggest nodes (%)",43.3,8.5,57.9,36.0

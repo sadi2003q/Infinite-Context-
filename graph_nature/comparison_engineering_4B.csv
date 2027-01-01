@@ -1,0 +1,12 @@
+,Engineering A,Engineering B,Engineering C,Engineering D
+Nodes,1843,1229,1501,1754
+Facts,1570,844,1392,1385
+Facts left out (a name is empty),0,2,0,9
+Facts with a pronoun as a name (%),4.1,0.4,0.1,2.5
+Links per node,1.7,1.37,1.85,1.58
+Nodes with only one link (%),70.5,83.2,65.8,75.5
+Nodes seen in only one piece (%),90.7,90.6,86.1,90.6
+Facts that join an older node (%),33.5,30.6,43.9,31.0
+Links held by the two biggest nodes (%),2.8,2.7,2.9,1.9
+Biggest connected part (%),31.7,8.0,45.3,24.8
+"Same, without the two biggest nodes (%)",25.9,2.9,38.2,13.8

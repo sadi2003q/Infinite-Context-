@@ -1,0 +1,587 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{amsmath}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\captionsetup{font=small,labelfont=bf,skip=5pt}
+\setlength{\emergencystretch}{2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.12}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\titleformat{\section}{\Large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries}{}{0em}{}
+\titlespacing*{\subsection}{0pt}{16pt}{3pt}
+
+% ----- A table that stays exactly where it is written -----
+\newenvironment{fixedtable}%
+  {\par\medskip\noindent\begin{minipage}{\linewidth}\centering\captionsetup{type=table}}%
+  {\end{minipage}\par\medskip}
+
+% ----- Status words -----
+\definecolor{donegreen}{RGB}{20,110,50}
+\definecolor{runorange}{RGB}{175,90,0}
+\definecolor{todogrey}{RGB}{95,95,95}
+\newcommand{\done}{\textcolor{donegreen}{\textbf{Done}}}
+\newcommand{\running}{\textcolor{runorange}{\textbf{In progress}}}
+\newcommand{\dropped}{\textcolor{todogrey}{\textbf{Dropped}}}
+\newcommand{\todo}{\textcolor{todogrey}{Not done}}
+
+% ----- One notebook entry: number, title, file name, status -----
+\newcommand{\notebook}[4]{%
+  \subsection{Notebook #1. #2}%
+  \addcontentsline{toc}{subsection}{Notebook #1. #2}%
+  \textbf{File:} \texttt{#3}\hfill\textbf{Status:} #4\par}
+\newcommand{\what}{\textbf{Description.} }
+\newcommand{\result}{\textbf{Result.} }
+\newcommand{\discussion}{\textbf{Discussion.} }
+
+% ------------------------------------------------------------------
+% TEMPLATE FOR THE NEXT NOTEBOOK: copy this block and fill it in.
+%
+% \notebook{13}{Engineering text, four graph types, 27B model}{13\_name.ipynb}{\done}
+% \what Six or seven lines: what goes in, what the model does, what is measured.
+%
+% \result One sentence that says what the table shows.
+% \begin{fixedtable}\small
+% \caption{Title of the table.}
+% \begin{tabular}{lrr}
+% \toprule
+% Measure & Column 1 & Column 2 \\
+% \midrule
+% Nodes & 0 & 0 \\
+% \bottomrule
+% \end{tabular}
+% \end{fixedtable}
+%
+% \discussion Three or four sentences: what it means, and what to be careful about.
+% ------------------------------------------------------------------
+
+\title{\textbf{Notebook Record}\\[3pt]\Large The Nature of Knowledge Graphs Built from Text}
+\author{Md.\ Adnan Abdullah Sadi\\[2pt]
+\normalsize Department of Computer Science and Engineering, North South University}
+\date{State of 1 January 2027}
+
+\begin{document}
+\maketitle
+
+\section{The question and the domains}
+
+A \emph{knowledge graph} stores a text as small facts, for example \emph{Jolene} $\rightarrow$ \emph{loves} $\rightarrow$ \emph{snake}. Each name is a \emph{node}. A language model can write these facts by itself. This study asks:
+
+\begin{quote}
+\emph{When a language model turns text into a graph, what stays the same in every domain, what is special to each domain, and what comes only from the builder?}
+\end{quote}
+
+The \emph{builder} is everything that writes the graph: the model, its instructions and the type of graph. The study is an analysis. It does not look for a winner.
+
+\begin{fixedtable}\small
+\caption{The three domains. Each text has the same length, so that the graphs can be compared.}
+\begin{tabular}{L{2.4cm}L{7.6cm}rr}
+\toprule
+Domain & Text & Pieces & Words \\
+\midrule
+Conversation & LoCoMo chat \emph{conv-48}, two friends, Deborah and Jolene~[1] & 681 messages & 13,573 \\
+Medical & A review article about type 2 diabetes~[2] & 523 sentences & 13,573 \\
+Engineering & Two review articles about failure of wind turbine blades~[3, 4] & 545 sentences & 13,580 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\begin{fixedtable}\small
+\caption{The four graph types. Types B and C copy only the style of the named systems. They are not the real tools.}
+\begin{tabular}{L{3.6cm}L{10.6cm}}
+\toprule
+Type & What one fact stores \\
+\midrule
+A. Plain triplet & Subject, relation, object \\
+B. Zep style & The same, plus one full sentence and dates \\
+C. LightRAG style & The same, plus descriptions and a strength \\
+D. Extra details & The same, plus time, condition, certainty, negation, who said it, amount \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\begin{fixedtable}\small
+\caption{Which notebooks answer which part of the question.}
+\begin{tabular}{L{6.2cm}L{8.0cm}}
+\toprule
+Part of the question & Notebooks \\
+\midrule
+What stays the same in every domain? & 14 (first look), 35 (answer), 49 (test on a new domain) \\
+What is special to each domain? & 14 (first look), 17 (kinds of relations), 36 (answer) \\
+What comes only from the builder? & 1, 8, 9 (graph types), 10 to 12 (second model), 31, 32, 37 (answer) \\
+Do the facts keep their meaning? & 15, 16, 18, 19, 48 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\section{Where the work stands}
+
+\begin{fixedtable}\small
+\caption{The 50 notebooks by stage. Notebook 3 was dropped, so 49 count.}
+\begin{tabular}{L{6.4cm}lrrr}
+\toprule
+Stage & Notebooks & Done & In progress & Not done \\
+\midrule
+1. First small tests & 1 to 7 & 6 & 0 & 0 \\
+2. Pilot: one text per domain & 8 to 14 & 4 & 1 & 2 \\
+3. Look inside the facts & 15 to 21 & 0 & 0 & 7 \\
+4. More texts & 22 to 30 & 0 & 0 & 9 \\
+5. More builders & 31 to 33 & 0 & 0 & 3 \\
+6. The answer & 34 to 40 & 0 & 0 & 7 \\
+7. Figures and tables & 41 to 42 & 0 & 0 & 2 \\
+8. Strength checks & 43 to 50 & 0 & 0 & 8 \\
+\midrule
+\textbf{Total} & & \textbf{10} & \textbf{1} & \textbf{38} \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\begin{center}
+\small
+\textcolor{donegreen}{\rule{2.86cm}{9pt}}\textcolor{runorange}{\rule{0.29cm}{9pt}}\textcolor{black!15}{\rule{10.85cm}{9pt}}\\[3pt]
+10 done (20\%) \quad 1 in progress (2\%) \quad 38 not done (78\%)
+\end{center}
+
+The notebooks are not equally big. Many later ones reuse an earlier notebook with a new text or a new model. Notebook 14 is the first decision point: it shows whether the patterns hold in all three domains.
+
+\begin{fixedtable}\small
+\caption{The main signs so far. They come from two models but only one text per domain, so they are signs and not proof. Engineering was measured only with the small model.}
+\begin{tabular}{L{4.4cm}L{9.8cm}}
+\toprule
+Part of the question & First sign \\
+\midrule
+May stay the same & 77\% to 91\% of all names appear in only one message or sentence, in all three domains, in every graph type and with both models \\
+May be special to a domain & The chat has a strong centre: its two speakers hold 37\% to 42\% of all links. The two biggest nodes hold only 2\% to 4\% in the medical graphs and 2\% to 3\% in the engineering graphs \\
+Comes from the builder & With the same medical text, the biggest connected part goes from 24\% to 84\%, depending on the model and the graph type \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\clearpage
+\section{Finished notebooks}
+
+% ================================================================= 1
+\notebook{1}{Four types of graph from one story}{1\_graph\_format\_check.ipynb}{\done}
+\what This notebook was the start of the study. It takes an invented story of 500 lines. One chapter of about 125 lines goes to a language model (gpt-oss-20b), which writes the facts in four different types: plain triplet, Zep style, LightRAG style and triplet with extra details. The model reads the story in two ways: one line at a time, and ten lines at a time. The notebook then measures the shape of every graph. It also checks 27 difficult lines that were hidden in the chapter on purpose, such as lines with a doubt, a condition or a ``not''. The whole chapter was built twice: first without, and then with, the rule ``never use a pronoun as a name''.
+
+\result Table~\ref{tab:n1} shows the graphs of Chapter 1, read line by line.
+\begin{fixedtable}\small
+\caption{Notebook 1: Chapter 1, line by line, gpt-oss-20b. Pronoun means a name such as \emph{she} or \emph{it}.}\label{tab:n1}
+\begin{tabular}{lrrrr}
+\toprule
+Measure & A & B & C & D \\
+\midrule
+Nodes (with the pronoun rule) & 290 & 209 & 241 & 245 \\
+Links between nodes & 269 & 218 & 259 & 231 \\
+Biggest connected part & 62\% & 70\% & 74\% & 69\% \\
+Words in one node name & 3.2 & 2.6 & 1.6 & 3.2 \\
+Stored words compared with the text & 0.9 times & 1.6 times & 4.4 times & 1.1 times \\
+\midrule
+Facts with a pronoun, without the rule & 53 of 254 & 36 of 209 & 28 of 267 & 55 of 228 \\
+Facts with a pronoun, with the rule & 4 of 271 & 5 of 220 & 0 of 259 & 7 of 239 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion The same text gives different graphs, only because the type changes. Type C writes the shortest names, but stores more than four times as many words as the text has. One extra sentence in the instructions removed almost all pronoun names, so the instructions are a real part of the builder. In all graphs, \emph{Abba} and \emph{Abdul Haque} stayed two nodes, although they are one person. The check of the 27 difficult lines was done by an AI judge and not by a person, so it is not used as a result here. This is one chapter of one invented story.
+
+% ================================================================= 2
+\notebook{2}{How new information joins an old graph}{2\_new\_information\_check.ipynb}{\done}
+\what A graph must grow when new messages arrive. This notebook adds 40 new messages to the finished graph of Chapter 1. The messages are of eight kinds, for example a new fact, a correction, a repeated fact, a rumour, or a known person under another name. For every message it was written down in advance what should change in the graph. Four methods then add the messages. The first three use only rules about names. In the fourth, a language model decides, once with a small model and once with a large one. Every message starts from a fresh copy of the graph. With four graph types this gives 160 results for each method.
+
+\result Table~\ref{tab:n2} counts how often everything about a message was right.
+\begin{fixedtable}\small
+\caption{Notebook 2: 160 results for each method (40 messages, four graph types).}\label{tab:n2}
+\begin{tabular}{L{5.4cm}rrrr}
+\toprule
+Method & All correct & Old fact & True facts & Rumours that \\
+ & & marked as old & damaged & did damage \\
+\midrule
+1. Same name & 58 & 0 of 35 & 0 & 0 of 20 \\
+2. Similar name & 56 & 0 of 35 & 0 & 0 of 20 \\
+3. Similar name and a replace rule & 67 & 14 of 35 & 16 & 1 of 20 \\
+4. Model decides (gpt-oss-20b) & 73 & 34 of 35 & 59 & 10 of 20 \\
+4. Model decides (gpt-oss-120b) & 87 & 33 of 35 & 13 & 0 of 20 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion Simple name rules never notice that an old fact is out of date. A model notices it almost always, but the small model also damages 59 facts that are still true, and it believes half of the rumours. Even the best method is completely right in only 87 of 160 cases. No method put a fact on the right person when the message used another name for that person (0 of 20), because the old graph had already split this person. This is one chapter and one run. The study later moved from ``which method is best'' to the nature of the graph, so these numbers are background.
+
+% ================================================================= 3
+\notebook{3}{Four story chapters with the 27B model}{3\_chapters\_qwen\_check.ipynb}{\dropped}
+\what This notebook was written to build all four chapters of the story (family life, hospital, café money, environment) with Qwen 27B. It was never run. Real texts replaced the invented story, and notebooks 8 to 12 now do this work.
+
+% ================================================================= 4
+\notebook{4}{Does the model confuse two people?}{4\_new\_name\_pattern.ipynb}{\done}
+\what Sometimes a text talks about one person and then moves to another. If the next line says only ``she'' or ``he'', the model may give the new fact to the older person. The notebook tests this with 40 short examples. In each one, two lines are about an older person, one line moves to a new person, and the last line has only a pronoun. The right answer is always the new person. Every example has four versions: the original, one without the older person, one where the older person has the other gender, and one with the two names exchanged. Two models answer all 160 tests.
+
+\result Table~\ref{tab:n4} counts the wrong names.
+\begin{fixedtable}\small
+\caption{Notebook 4: wrong person, out of 40 examples. Qwen was tested again with the subject written first; the first run is in brackets.}\label{tab:n4}
+\begin{tabular}{lrr}
+\toprule
+Version & Qwen 27B & gpt-oss-20b \\
+\midrule
+Original: same gender & 6 (7) & 21 \\
+No older person & 0 (0) & 0 \\
+Older person has the other gender & 0 (0) & 1 \\
+Names exchanged & 6 (5) & 16 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion The older person of the same gender causes the mistake. When this person is removed or has the other gender, almost all mistakes disappear. Both models show the pattern, but gpt-oss-20b much more often. So part of a graph's wrong links comes from the builder. One automatic mark was corrected by hand: in example 18 the fact is true, so it is not counted as wrong. The examples were written by an AI model (Claude) and still need a check by a second person.
+
+% ================================================================= 5
+\notebook{5}{Does the model confuse two objects?}{5\_new\_object\_pattern.ipynb}{\done}
+\what This notebook repeats the test of notebook 4 with objects and the word ``it''. An example: ``The phone cost a lot. The phone came from Dhaka. Yesterday Amina bought a laptop. It has a powerful screen.'' The right answer is the laptop. There are again 40 examples with four versions. In the third version the older object is plural (\emph{shoes}), so that ``it'' cannot mean it. The instructions and the two models are the same as in notebook 4. The test shows whether the confusion is only about people, or a general habit of the model.
+
+\result Table~\ref{tab:n5} counts the wrong objects.
+\begin{fixedtable}\small
+\caption{Notebook 5: wrong object, out of 40 examples. Testing Qwen again with the subject first gave the same numbers.}\label{tab:n5}
+\begin{tabular}{lrr}
+\toprule
+Version & Qwen 27B & gpt-oss-20b \\
+\midrule
+Original: one older object & 1 & 16 \\
+No older object & 0 & 0 \\
+Older object is plural & 1 & 1 \\
+Objects exchanged & 2 & 18 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion gpt-oss-20b confuses objects almost as often as people, so for this model it is a general habit. Qwen has almost no problem with objects. It had more trouble with people, but the sentences of the two tests are different, so this is only a hint. The result matters for the later domains: medical and engineering texts have few people, but many things that ``it'' can mean.
+
+% ================================================================= 6
+\notebook{6}{How often does this happen in real chat?}{6\_locomo\_count.ipynb}{\done}
+\what The examples of notebooks 4 and 5 were made to be difficult. This notebook asks how often such a situation appears in real conversations. It uses LoCoMo, a public collection of ten long chats. Two of them were searched, \emph{conv-48} and \emph{conv-44}, with 1,356 messages together. The code finds every message with ``he'', ``she'' or ``it'', and looks for two or more fitting people or objects in the three messages before. No language model is used for the search. An AI model (Claude) then read 63 of the cases found and marked which ones are real.
+
+\result Table~\ref{tab:n6} shows that real cases are rare.
+\begin{fixedtable}\small
+\caption{Notebook 6: from possible cases to real cases.}\label{tab:n6}
+\begin{tabular}{llrrrr}
+\toprule
+Chat & Kind & Found by code & Read & Real & Estimated real \\
+\midrule
+conv-48 & People & 3 & 3 & 2 & 2 \\
+conv-48 & Objects & 75 & 25 & 5 & 15 \\
+conv-44 & People & 10 & 10 & 1 & 1 \\
+conv-44 & Objects & 86 & 25 & 0 & 0 \\
+\midrule
+\textbf{Together} & & \textbf{174} & \textbf{63} & \textbf{8} & \textbf{18 of 1,356 messages} \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion Only about 1.3\% of the messages have this problem. In real chat, ``it'' often means a feeling, an activity or nothing at all. So the confusion is real, but it cannot be a main result for conversations. This was the reason to move from single mistakes to the whole graph. The marks were made by an AI model, and the numbers for objects are estimates from 25 random cases per chat.
+
+% ================================================================= 7
+\notebook{7}{One full conversation as a graph}{7\_locomo\_fact\_follow.ipynb}{\done}
+\what This is the first full graph from a real text. Qwen 27B reads all 681 messages of \emph{conv-48}, one at a time, together with the three messages before. It writes plain triplets (type A). The notebook then follows the facts: how does a new fact join the older graph, and is a node used again later? The first run showed a problem with the setup: the model had to write the object before the subject. The conversation was therefore built again with the subject first and without image descriptions. That version is used everywhere from here on, and it is the ``Chat A'' graph in notebooks 8 and 9.
+
+\result The final graph has 1,651 nodes and 2,631 facts. Table~\ref{tab:n7} shows how they connect.
+\begin{fixedtable}\small
+\caption{Notebook 7: the final conversation graph (subject first, no image descriptions).}\label{tab:n7}
+\begin{tabular}{L{9.0cm}r}
+\toprule
+Measure & Result \\
+\midrule
+New facts that join through a speaker (Deborah or Jolene) & 69.3\% \\
+New facts that join through another older node & 15.5\% \\
+New facts that join nothing older & 14.0\% \\
+Facts with the same name on both sides & 1.2\% \\
+\midrule
+Nodes seen in only one message & 85.0\% \\
+Nodes used again within the next 200 messages & 13.1\% \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion The graph looks like a wheel. Most new facts are fixed to one of the two speakers, and most other names appear once and never return. Two things are still open. Is this the nature of conversation, or of any text? And how much of it comes from the builder? Notebooks 8 to 14 answer this. The setup matters: with the object first, 10.5\% of the facts had the same name on both sides, and the share that joined through a speaker was 56.5\%.
+
+% ================================================================= 8
+\notebook{8}{Medical text, four types of graph, 27B model}{8\_medical\_graph.ipynb}{\done}
+\what This is the first comparison of two domains. The text is a review article about type 2 diabetes, cut to 13,573 words, exactly the length of the conversation. Qwen 27B reads it one sentence at a time, with the same instructions and settings as in notebook 7. It builds all four types of graph. This gives two clean comparisons. Chat A against Medical A changes only the text. Medical A, B, C and D change only the type of graph. The notebook measures the shape of each graph: its size, its centre, and how well it is connected. It does not test whether the facts are medically correct.
+
+\result Table~\ref{tab:n8} is the most important result so far.
+\begin{fixedtable}\small\setlength{\tabcolsep}{5pt}
+\caption{Notebook 8: the conversation (type A) and the medical text (all four types), Qwen 27B.}\label{tab:n8}
+\begin{tabular}{lrrrrr}
+\toprule
+Measure & Chat A & Medical A & Medical B & Medical C & Medical D \\
+\midrule
+Nodes & 1,651 & 2,267 & 1,900 & 1,902 & 1,964 \\
+Facts & 2,631 & 2,447 & 1,858 & 2,766 & 1,974 \\
+Links per node & 3.19 & 2.16 & 1.96 & 2.91 & 2.01 \\
+Nodes with only one link & 70.7\% & 58.2\% & 65.0\% & 42.2\% & 63.8\% \\
+Nodes seen in only one piece & 85.0\% & 87.4\% & 88.5\% & 82.0\% & 87.5\% \\
+Facts that join an older node & 85.9\% & 43.7\% & 41.0\% & 57.4\% & 42.6\% \\
+Links held by the two biggest nodes & 41.1\% & 2.0\% & 2.6\% & 3.2\% & 2.2\% \\
+Biggest connected part & 92.4\% & 59.5\% & 47.1\% & 84.2\% & 53.9\% \\
+The same, without the two biggest nodes & 26.8\% & 56.4\% & 44.1\% & 80.5\% & 50.7\% \\
+\midrule
+Biggest node & Jolene & T2D & T2D & T2D & T2D \\
+Its links & 1,203 & 56 & 58 & 115 & 48 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion All three parts of the question are visible here. \emph{The same:} most names appear only once, in both domains and all types. \emph{Special to the domain:} the chat hangs on two people and falls apart without them, while the medical graph has no strong centre and loses almost nothing. \emph{From the builder:} with one text, the biggest connected part moves from 47.1\% to 84.2\%. One caution is important: \emph{T2D} and \emph{type 2 diabetes} are counted as two nodes, so part of a medical centre may be hidden. Notebook 15 will check this. A medical piece is also a little longer than a chat message (about 26 words against 20).
+
+% ================================================================= 10-12
+\notebook{10, 11 and 12}{Three domains, four types of graph, second model}{see the description}{\done}
+\what These three notebooks repeat the test with a smaller model, Qwen3.5-4B, on a free Kaggle GPU. {\sloppy The three files are \texttt{10\_conversation\_graph\_kaggle}, \texttt{11\_engineering\_graph\_kaggle} and \texttt{12\_medical\_graph\_kaggle} (all \texttt{.ipynb}).\par}
+
+ Each one builds all four types of graph from one text. The engineering text is about failure of wind turbine blades. This is the first time that all three domains are measured with the same model, instructions and measures. A pattern that appears with both models does not come from one model only. A pattern that changes comes from the builder. Each notebook ran for about three hours. Only 3 of the 6,996 answers could not be read.
+
+\result Table~\ref{tab:n10} shows all twelve graphs.
+\begin{fixedtable}\small\setlength{\tabcolsep}{2.9pt}
+\caption{Notebooks 10 to 12: three domains and four graph types (A to D), Qwen3.5-4B.}\label{tab:n10}
+\begin{tabular}{L{3.55cm}rrrr@{\hspace{9pt}}rrrr@{\hspace{9pt}}rrrr}
+\toprule
+ & \multicolumn{4}{c}{Conversation} & \multicolumn{4}{c}{Medical} & \multicolumn{4}{c}{Engineering} \\
+Measure & A & B & C & D & A & B & C & D & A & B & C & D \\
+\midrule
+Nodes & 1,578 & 922 & 692 & 1,505 & 1,933 & 1,403 & 1,465 & 1,734 & 1,843 & 1,229 & 1,501 & 1,754 \\
+Facts & 1,827 & 1,064 & 1,048 & 1,692 & 1,857 & 1,105 & 1,611 & 1,488 & 1,570 & 844 & 1,392 & 1,385 \\
+Links per node & 2.3 & 2.3 & 3.0 & 2.2 & 1.9 & 1.6 & 2.2 & 1.7 & 1.7 & 1.4 & 1.9 & 1.6 \\
+\midrule
+\multicolumn{13}{l}{\emph{In percent}} \\
+Nodes in only one piece & 90.6 & 91.1 & 77.2 & 88.1 & 89.7 & 90.6 & 83.7 & 90.0 & 90.7 & 90.6 & 86.1 & 90.6 \\
+Facts that join an older node & 80.4 & 84.3 & 84.7 & 81.1 & 42.2 & 34.8 & 54.3 & 37.8 & 33.5 & 30.6 & 43.9 & 31.0 \\
+Links of the two biggest nodes & 37.8 & 41.9 & 37.6 & 37.2 & 2.4 & 2.5 & 3.5 & 2.0 & 2.8 & 2.7 & 2.9 & 1.9 \\
+Biggest connected part & 84.9 & 77.3 & 86.1 & 82.0 & 47.9 & 24.3 & 64.0 & 39.7 & 31.7 & 8.0 & 45.3 & 24.8 \\
+The same, without the two biggest nodes & 6.5 & 1.6 & 10.3 & 4.9 & 43.3 & 8.5 & 57.9 & 36.0 & 25.9 & 2.9 & 38.2 & 13.8 \\
+Facts with a pronoun as a name & 3.6 & 1.9 & 0.7 & 3.7 & 2.3 & 0.1 & 0.9 & 2.2 & 4.1 & 0.4 & 0.1 & 2.5 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+Table~\ref{tab:models} puts the two models side by side.
+\begin{fixedtable}\small
+\caption{The same text and the same graph type, two models. Chat B of the 27B model has 676 of 681 messages.}\label{tab:models}
+\begin{tabular}{L{2.5cm}rrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Facts} & \multicolumn{2}{c}{Nodes in only} & \multicolumn{2}{c}{Links of the two} & \multicolumn{2}{c}{Biggest connected} \\
+ & & & \multicolumn{2}{c}{one piece (\%)} & \multicolumn{2}{c}{biggest nodes (\%)} & \multicolumn{2}{c}{part (\%)} \\
+Graph & 27B & 4B & 27B & 4B & 27B & 4B & 27B & 4B \\
+\midrule
+Conversation A & 2,631 & 1,827 & 85.0 & 90.6 & 41.1 & 37.8 & 92.4 & 84.9 \\
+Conversation B & 1,357 & 1,064 & 89.9 & 91.1 & 40.0 & 41.9 & 84.3 & 77.3 \\
+Medical A & 2,447 & 1,857 & 87.4 & 89.7 & 2.0 & 2.4 & 59.5 & 47.9 \\
+Medical B & 1,858 & 1,105 & 88.5 & 90.6 & 2.6 & 2.5 & 47.1 & 24.3 \\
+Medical C & 2,766 & 1,611 & 82.0 & 83.7 & 3.2 & 3.5 & 84.2 & 64.0 \\
+Medical D & 1,974 & 1,488 & 87.5 & 90.0 & 2.2 & 2.0 & 53.9 & 39.7 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion The strong centre of the conversation stays with both models and with every type measured. No medical or engineering graph has such a centre. This is the clearest domain difference so far. In all three domains, most names appear only once. The connection of a graph depends strongly on the builder: the small model writes fewer facts, and its graphs are less connected. In all three domains, type B is the least connected and type C the most.
+
+Four cautions are needed. First, every chat message begins with the name of its speaker, so part of the centre may come from this form and not from conversation as a topic. Notebooks 23 and 30 test this. Second, the small model is weaker: it wrote no fact for 197 of the 681 messages in type B and for 200 in type C. Third, it still writes some pronouns, and \emph{they} is the biggest node of Engineering A (59 links). Fourth, the engineering graphs are less connected than the medical ones in every type, but with one text per domain this is only a hint.
+
+\clearpage
+\section{Notebook in progress}
+
+% ================================================================= 9
+\notebook{9}{Conversation, four types of graph, 27B model}{9\_conversation\_graph.ipynb}{\running}
+\what This notebook does for the conversation what notebook 8 did for the medical text. It builds the other three types of graph from \emph{conv-48} with the same model, instructions and measures. Type A is copied from notebook 7. When all four types are ready, every medical graph has a conversation graph of the same type beside it. Then a difference between the two domains can no longer be explained by the type of graph. Type B has 676 of 681 messages. Types C and D have not started, because the daily limit of the Groq keys was reached.
+
+\result Table~\ref{tab:n9} is a first look. The numbers of Chat B are not final.
+\begin{fixedtable}\small
+\caption{Notebook 9: first look (Chat B has 676 of 681 messages).}\label{tab:n9}
+\begin{tabular}{lrrrr}
+\toprule
+Measure & Chat A & Chat B & Medical A & Medical B \\
+\midrule
+Nodes & 1,651 & 991 & 2,267 & 1,900 \\
+Facts & 2,631 & 1,357 & 2,447 & 1,858 \\
+Nodes seen in only one piece & 85.0\% & 89.9\% & 87.4\% & 88.5\% \\
+Links held by the two biggest nodes & 41.1\% & 40.0\% & 2.0\% & 2.6\% \\
+Biggest connected part & 92.4\% & 84.3\% & 59.5\% & 47.1\% \\
+The same, without the two biggest nodes & 26.8\% & 5.4\% & 56.4\% & 44.1\% \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion Type B writes only about half as many facts as type A. Still, the two speakers hold almost the same share of the links (40.0\% and 41.1\%). So the strong centre of the conversation does not depend on the type of graph in these two cases. This is the kind of property the study is looking for. The small model shows the same in all four types (Table~\ref{tab:n10}). Types C and D of the 27B model must still confirm it.
+
+\section{Extra tests without a notebook number}
+
+These four tests also belong to the record. Their results are used in the discussion of the numbered notebooks.
+
+\subsection{Extra test A. Five ways to add facts}
+\textbf{File:} \texttt{4\_ways\_to\_add\_kaggle.ipynb}\hfill\textbf{Status:} \done{} for Qwen, not finished for gpt-oss-20b\par
+The 500-line story was built with five ways of adding facts. \emph{Blind} means that the model does not see the graph. The table counts wrong names in the 93 lines with ``he'' or ``she''.
+\begin{fixedtable}\small
+\caption{Extra test A: wrong names in 93 lines.}
+\begin{tabular}{lrr}
+\toprule
+Way & Qwen 27B & gpt-oss-20b \\
+\midrule
+Blind & 3 & 6 \\
+Sees the names in the graph & 0 & 14 \\
+Sees names and facts & 1 & 11 \\
+Blind, done a second time & 3 & not finished \\
+Blind, with a second check & 3 & not finished \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion The same help makes one model better and the other worse, so there is no single best way. A planted wrong name also spread to four later lines, while a second planted mistake did not spread. In this story, 11\% to 27\% of the new nodes were used again.
+
+\subsection{Extra test B. The order of writing}
+\textbf{File:} the saved versions of the conv-48 facts\hfill\textbf{Status:} \done\par
+\begin{fixedtable}\small
+\caption{Extra test B: the same 681 messages, only the order of writing changed.}
+\begin{tabular}{lrr}
+\toprule
+Measure & Object first & Subject first \\
+\midrule
+Facts with the same name on both sides & 10.5\% & 1.2\% \\
+Nodes used again within 200 messages & 20.2\% & 13.1\% \\
+Facts that join through a speaker & 56.5\% & 69.3\% \\
+Facts & 2,890 & 2,631 \\
+Nodes & 1,406 & 1,651 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion A small technical choice changes the graph. This is a clear example of something that comes only from the builder. All later notebooks write the subject first.
+
+\subsection{Extra test C. Can a fact be understood alone?}
+\textbf{File:} \texttt{9\_meaning\_check\_100\_new\_facts.csv}\hfill\textbf{Status:} \done{} for the conversation\par
+\begin{fixedtable}\small
+\caption{Extra test C: 100 random facts of conv-48, read without their message.}
+\begin{tabular}{lrr}
+\toprule
+Kind of problem & Group of people & AI model (Claude) \\
+\midrule
+Not clear, or information is missing & 35\% & 19\% \\
+Wrong, or about the wrong person & 5\% & 6\% \\
+Goes out of date & 5\% & 2\% \\
+Only a plan, or true only under a condition & 4\% & 2\% \\
+\midrule
+\textbf{Any problem} & \textbf{49\%} & \textbf{29\%} \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion About three to five of every ten facts have a problem when they are read alone. The two sets of marks agree on 80 of 100 facts. Each fact was marked by only one person, and it must still be written down who marked which part. Notebooks 18 and 19 repeat this for the medical and the engineering text.
+
+\subsection{Extra test D. Is it the text or the naming?}
+\textbf{File:} no notebook, made from the three saved versions of conv-48\hfill\textbf{Status:} \done\par
+\begin{fixedtable}\small
+\caption{Extra test D: one conversation, three setups. Linking joins \emph{during yoga} to \emph{yoga}.}
+\begin{tabular}{L{6.6cm}rrr}
+\toprule
+Measure & Subject first & Object first & Object first, \\
+ & & & with images \\
+\midrule
+Facts that touch an older topic, exact names & 31.5\% & 39.2\% & 43.9\% \\
+The same, after linking names & 54.4\% & 53.6\% & 58.3\% \\
+Short names whose words do not return in the next 200 messages & 64\% & 64\% & 66\% \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion After linking the names, the three setups come closer together. So much of the first difference came from naming. The last row hardly changes, which suggests that it comes from the conversation itself. The method uses simple word matching and can link too much.
+
+\clearpage
+\section{Notebooks not done yet}
+
+None of these has a result. The list may change after notebook 14.
+
+{\small
+\begin{longtable}{rL{5.5cm}L{6.9cm}l}
+\caption{The notebooks that are still to do.}\\
+\toprule
+No. & Notebook & What it will answer & Status \\
+\midrule
+\endfirsthead
+\toprule
+No. & Notebook & What it will answer & Status \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{l}{\textbf{Stage 2. Pilot, last part}}\\
+13 & Engineering text, 27B model & Does the third domain look like the chat, like the medical text, or different? & \todo \\
+14 & First table of three domains & Do the patterns hold? \textbf{Decision point.} & \todo \\
+\midrule
+\multicolumn{4}{l}{\textbf{Stage 3. Look inside the facts}}\\
+15 & One thing with several names & Is a centre hidden, as with \emph{T2D} and \emph{type 2 diabetes}? & \todo \\
+16 & The graph against the text & Does a word come back in the text but not in the graph? & \todo \\
+17 & Kinds of relations & Which relations does each domain use: causes, part of, feels, owns? & \todo \\
+18 & Sheets for marking & 100 medical and 100 engineering facts to read by hand & \todo \\
+19 & Results of the marking & Do medical and engineering facts keep their meaning better than chat facts? & \todo \\
+20 & Count of confusing cases & How often can ``it'' mean two things in these texts? & \todo \\
+21 & Confusion test for two domains & Only if notebook 20 finds enough cases & \todo \\
+\midrule
+\multicolumn{4}{l}{\textbf{Stage 4. More texts}}\\
+22 & Four more texts per domain & Five texts per domain in total & \todo \\
+23 & Text for the style control & A conversation about a medical topic & \todo \\
+24 & New conversations, 27B model & Is the centre there in every chat? & \todo \\
+25 & New medical texts, 27B model & Is the result true for medicine, or only for diabetes? & \todo \\
+26 & New engineering texts, 27B model & The same question for engineering & \todo \\
+27 & New conversations, second model & The same with the second model & \todo \\
+28 & New medical texts, second model & The same with the second model & \todo \\
+29 & New engineering texts, second model & The same with the second model & \todo \\
+30 & Style control, both models & Does a difference come from the domain or from the style of writing? & \todo \\
+\midrule
+\multicolumn{4}{l}{\textbf{Stage 5. More builders}}\\
+31 & Third model on all texts & Do the patterns stay with a model from another family? & \todo \\
+32 & A real tool (LightRAG) & Do the patterns stay outside our own setup? & \todo \\
+33 & The same build twice & How much changes by chance? & \todo \\
+\midrule
+\multicolumn{4}{l}{\textbf{Stage 6. The answer}}\\
+34 & All measures in one file & Basis for notebooks 35 to 40 & \todo \\
+35 & Part 1 of the question & What stays the same in every domain? & \todo \\
+36 & Part 2 of the question & What is special to each domain? & \todo \\
+37 & Part 3 of the question & How much of each difference comes from the builder? & \todo \\
+38 & How the graphs grow & First node, biggest node, important nodes & \todo \\
+39 & Random graphs of the same size & Is a pattern more than chance? & \todo \\
+40 & Comparison with protagonist bias~[5] & What does our study add to the closest paper? & \todo \\
+\midrule
+\multicolumn{4}{l}{\textbf{Stage 7. Figures and tables}}\\
+41 & All figures of the paper & & \todo \\
+42 & All tables of the paper & & \todo \\
+\midrule
+\multicolumn{4}{l}{\textbf{Stage 8. Strength checks (new in this list)}}\\
+43 & Joined names & Do the results stay after names for the same thing are joined? & \todo \\
+44 & Equal pieces & Do they stay when every piece has the same number of words? & \todo \\
+45 & Mixed order & Do they stay when the sentences are put in a random order? & \todo \\
+46 & Amount of text & Do the measures change with 25\%, 50\% and 100\% of a text? & \todo \\
+47 & Why it matters & Can a fact be found less easily in one domain than in another? & \todo \\
+48 & Second human reader & Do two people mark the same facts in the same way? & \todo \\
+49 & A fourth, unseen domain & Can the findings predict the graph of a new domain, such as law? & \todo \\
+50 & Final check and code & Can every number in the paper be made again? & \todo \\
+\end{longtable}}
+
+\section*{Notes}
+The results of notebooks 1, 2, 4, 5, 6 and 8 to 12 were taken from the saved outputs of the notebooks and from the saved result files. The final numbers of notebook 7 and the extra tests come from the project notes. Numbers in the discussion of notebook 2 and the counts of facts with a pronoun in notebook 1 come from the same saved files and notes. The tables of notebooks 10 to 12 were counted a second time from the saved facts, with the same result. All results are from one run unless the text says something else.
+
+\begin{thebibliography}{9}
+\bibitem{locomo} A. Maharana, D.-H. Lee, S. Tulyakov, M. Bansal, F. Barbieri, Y. Fang. Evaluating very long-term conversational memory of LLM agents. \emph{ACL}, 13851--13870, 2024.
+\bibitem{lu} X. Lu, Q. Xie, X. Pan, et al. Type 2 diabetes mellitus in adults: pathogenesis, prevention and therapy. \emph{Signal Transduction and Targeted Therapy} 9, 262, 2024. \href{https://doi.org/10.1038/s41392-024-01951-9}{doi:10.1038/s41392-024-01951-9}. Licence CC BY 4.0.
+\bibitem{mish} L. Mishnaevsky Jr. Root causes and mechanisms of failure of wind turbine blades: Overview. \emph{Materials} 15(9), 2959, 2022. \href{https://doi.org/10.3390/ma15092959}{doi:10.3390/ma15092959}. Licence CC BY 4.0.
+\bibitem{ding} S. Ding, C. Yang, S. Zhang. Acoustic-signal-based damage detection of wind turbine blades: A review. \emph{Sensors} 23(11), 4987, 2023. \href{https://doi.org/10.3390/s23114987}{doi:10.3390/s23114987}. Licence CC BY 4.0. Only the beginning is used.
+\bibitem{chen} Y. Chen, T. Jiang, E. Chen, B. Tor, X. Lin, R. Tang. LLM extractor errors are not random: Protagonist bias in knowledge graph extraction. Preprint, 2026. \href{https://arxiv.org/abs/2612.47326}{arXiv:2612.47326}.
+\end{thebibliography}
+
+\end{document}
