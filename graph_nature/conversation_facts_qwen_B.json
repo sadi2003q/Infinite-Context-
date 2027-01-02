@@ -13346,5 +13346,137 @@
     "part_6_valid_until": ""
    }
   ]
+ },
+ "676": {
+  "items": [
+   {
+    "part_1_subject": "Jolene",
+    "part_2_relation": "took",
+    "part_3_object": "the photo",
+    "part_4_sentence": "Jolene took the photo.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "the photo",
+    "part_2_relation": "is a visual representation of",
+    "part_3_object": "the idea of growing through obstacles",
+    "part_4_sentence": "The photo is a great visual representation of the idea of growing through obstacles.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "the photo",
+    "part_2_relation": "reminds",
+    "part_3_object": "Jolene",
+    "part_4_sentence": "The photo reminds Jolene that Jolene can keep growing through any obstacles.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "Jolene",
+    "part_2_relation": "can keep growing through",
+    "part_3_object": "any obstacles",
+    "part_4_sentence": "Jolene can keep growing through any obstacles.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   }
+  ]
+ },
+ "677": {
+  "items": [
+   {
+    "part_1_subject": "Deborah",
+    "part_2_relation": "finds inspiration in",
+    "part_3_object": "small things",
+    "part_4_sentence": "Deborah finds inspiration in small things.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "Deborah",
+    "part_2_relation": "loves how Jolene finds inspiration in",
+    "part_3_object": "small things",
+    "part_4_sentence": "Deborah loves how Jolene finds inspiration in small things.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   }
+  ]
+ },
+ "678": {
+  "items": [
+   {
+    "part_1_subject": "Jolene",
+    "part_2_relation": "thinks_is_important",
+    "part_3_object": "appreciating_small_things",
+    "part_4_sentence": "Jolene thinks that appreciating small things is important.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "appreciating_small_things",
+    "part_2_relation": "helps",
+    "part_3_object": "Jolene",
+    "part_4_sentence": "Appreciating small things helps Jolene.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "appreciating_small_things",
+    "part_2_relation": "helps_remember",
+    "part_3_object": "Jolene",
+    "part_4_sentence": "Appreciating small things helps Jolene remember that even when times are tough, there is always something positive to hang onto.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   }
+  ]
+ },
+ "679": {
+  "items": [
+   {
+    "part_1_subject": "Deborah",
+    "part_2_relation": "considers",
+    "part_3_object": "appreciating small things",
+    "part_4_sentence": "Deborah considers appreciating small things a great habit.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "Deborah",
+    "part_2_relation": "thanks",
+    "part_3_object": "Jolene",
+    "part_4_sentence": "Deborah thanks Jolene for reminding Deborah about appreciating small things.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   }
+  ]
+ },
+ "680": {
+  "items": [
+   {
+    "part_1_subject": "Jolene",
+    "part_2_relation": "addresses",
+    "part_3_object": "Deborah",
+    "part_4_sentence": "Jolene addresses Deborah as Deb.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "Jolene",
+    "part_2_relation": "finds great",
+    "part_3_object": "catching up with Deborah",
+    "part_4_sentence": "Jolene finds catching up with Deborah to be great.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   },
+   {
+    "part_1_subject": "Jolene",
+    "part_2_relation": "encourages",
+    "part_3_object": "Deborah",
+    "part_4_sentence": "Jolene encourages Deborah to keep on finding beauties.",
+    "part_5_valid_from": "",
+    "part_6_valid_until": ""
+   }
+  ]
  }
 }

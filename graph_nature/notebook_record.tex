@@ -71,7 +71,7 @@
 \title{\textbf{Notebook Record}\\[3pt]\Large The Nature of Knowledge Graphs Built from Text}
 \author{Md.\ Adnan Abdullah Sadi\\[2pt]
 \normalsize Department of Computer Science and Engineering, North South University}
-\date{State of 1 January 2027}
+\date{State of 2 January 2027}
 
 \begin{document}
 \maketitle
@@ -120,8 +120,8 @@ D. Extra details & The same, plus time, condition, certainty, negation, who said
 Part of the question & Notebooks \\
 \midrule
 What stays the same in every domain? & 14 (first look), 35 (answer), 49 (test on a new domain) \\
-What is special to each domain? & 14 (first look), 17 (kinds of relations), 36 (answer) \\
-What comes only from the builder? & 1, 8, 9 (graph types), 10 to 12 (second model), 31, 32, 37 (answer) \\
+What is special to each domain? & 14 (first look), 17 (kinds of relations), 21 (speaker names), 24 to 29 (topic or form?), 36 (answer) \\
+What comes only from the builder? & 1, 8, 9 (graph types), 10 to 12 (second model), 23 and 30 (known truth), 32, 37 (answer) \\
 Do the facts keep their meaning? & 15, 16, 18, 19, 48 \\
 \bottomrule
 \end{tabular}
@@ -130,32 +130,33 @@ Do the facts keep their meaning? & 15, 16, 18, 19, 48 \\
 \section{Where the work stands}
 
 \begin{fixedtable}\small
-\caption{The 50 notebooks by stage. Notebook 3 was dropped, so 49 count.}
-\begin{tabular}{L{6.4cm}lrrr}
+\caption{The notebooks by stage. Numbers 3 and 31 are dropped, so 48 notebooks count.}
+\begin{tabular}{L{6.9cm}lrrr}
 \toprule
 Stage & Notebooks & Done & In progress & Not done \\
 \midrule
 1. First small tests & 1 to 7 & 6 & 0 & 0 \\
-2. Pilot: one text per domain & 8 to 14 & 4 & 1 & 2 \\
-3. Look inside the facts & 15 to 21 & 0 & 0 & 7 \\
-4. More texts & 22 to 30 & 0 & 0 & 9 \\
-5. More builders & 31 to 33 & 0 & 0 & 3 \\
-6. The answer & 34 to 40 & 0 & 0 & 7 \\
-7. Figures and tables & 41 to 42 & 0 & 0 & 2 \\
-8. Strength checks & 43 to 50 & 0 & 0 & 8 \\
+2. Pilot: one text per domain & 8 to 14 & 6 & 0 & 1 \\
+3. Look inside the facts & 15 to 20 & 2 & 0 & 4 \\
+4. Checks before building (new) & 21 to 23 & 0 & 0 & 3 \\
+5. Topic and form (new) & 24 to 30 & 0 & 0 & 7 \\
+6. More about the builder & 32, 33 & 0 & 0 & 2 \\
+7. The answer & 34 to 40, 47 & 0 & 0 & 8 \\
+8. Figures and tables & 41, 42 & 0 & 0 & 2 \\
+9. Strength checks & 43 to 46, 48 to 50 & 0 & 0 & 7 \\
 \midrule
-\textbf{Total} & & \textbf{10} & \textbf{1} & \textbf{38} \\
+\textbf{Total} & & \textbf{14} & \textbf{0} & \textbf{34} \\
 \bottomrule
 \end{tabular}
 \end{fixedtable}
 
 \begin{center}
 \small
-\textcolor{donegreen}{\rule{2.86cm}{9pt}}\textcolor{runorange}{\rule{0.29cm}{9pt}}\textcolor{black!15}{\rule{10.85cm}{9pt}}\\[3pt]
-10 done (20\%) \quad 1 in progress (2\%) \quad 38 not done (78\%)
+\textcolor{donegreen}{\rule{4.08cm}{9pt}}\textcolor{black!15}{\rule{9.92cm}{9pt}}\\[3pt]
+14 done (29\%) \quad 34 not done (71\%)
 \end{center}
 
-The notebooks are not equally big. Many later ones reuse an earlier notebook with a new text or a new model. Notebook 14 is the first decision point: it shows whether the patterns hold in all three domains.
+The notebooks are not equally big. Many later ones reuse an earlier notebook with a new text or a new model. Notebook 14 was the first decision point. It used 18 of the 24 graphs, and notebook 9 has added two more since then. Notebooks 14 to 16 will be run again with the new graphs. Notebooks 13, 17, 18 and 20 are written but have not been run. Notebook 13 is paused, because the access to the 27B model is not decided yet. Stages 4 and 5 are new. They are explained in Section~\ref{sec:topicform}.
 
 \begin{fixedtable}\small
 \caption{The main signs so far. They come from two models but only one text per domain, so they are signs and not proof. Engineering was measured only with the small model.}
@@ -163,8 +164,8 @@ The notebooks are not equally big. Many later ones reuse an earlier notebook wit
 \toprule
 Part of the question & First sign \\
 \midrule
-May stay the same & 77\% to 91\% of all names appear in only one message or sentence, in all three domains, in every graph type and with both models \\
-May be special to a domain & The chat has a strong centre: its two speakers hold 37\% to 42\% of all links. The two biggest nodes hold only 2\% to 4\% in the medical graphs and 2\% to 3\% in the engineering graphs \\
+May stay the same & 76\% to 91\% of all names appear in only one message or sentence, in all three domains, in every graph type and with both models \\
+May be special to a domain & The chat has one strong centre: its two speakers hold 37\% to 42\% of all links. The articles also have a main topic, but it is spread over many names (notebook 15). The two biggest nodes hold only 2\% to 4\% in the medical graphs and 2\% to 3\% in the engineering graphs \\
 Comes from the builder & With the same medical text, the biggest connected part goes from 24\% to 84\%, depending on the model and the graph type \\
 \bottomrule
 \end{tabular}
@@ -343,6 +344,36 @@ Its links & 1,203 & 56 & 58 & 115 & 48 \\
 
 \discussion All three parts of the question are visible here. \emph{The same:} most names appear only once, in both domains and all types. \emph{Special to the domain:} the chat hangs on two people and falls apart without them, while the medical graph has no strong centre and loses almost nothing. \emph{From the builder:} with one text, the biggest connected part moves from 47.1\% to 84.2\%. One caution is important: \emph{T2D} and \emph{type 2 diabetes} are counted as two nodes, so part of a medical centre may be hidden. Notebook 15 will check this. A medical piece is also a little longer than a chat message (about 26 words against 20).
 
+% ================================================================= 9
+\notebook{9}{Conversation, four types of graph, 27B model}{9\_conversation\_graph.ipynb}{\done}
+\what This notebook does for the conversation what notebook 8 did for the medical text. It builds all four types of graph from \emph{conv-48} with the same model, instructions and measures. Type A is copied from notebook 7. Now every medical graph has a conversation graph of the same type beside it, so a difference between the two cannot be explained by the type of graph. All four types have all 681 messages.
+
+\result The four conversation graphs are close to each other in the centre, but not in the connection.
+\begin{fixedtable}\small
+\caption{Notebook 9: the conversation beside the medical text, 27B model. Shares in percent.}\label{tab:n9}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{L{4.1cm}rrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Type A} & \multicolumn{2}{c}{Type B} & \multicolumn{2}{c}{Type C} & \multicolumn{2}{c}{Type D} \\
+Measure & Chat & Med. & Chat & Med. & Chat & Med. & Chat & Med. \\
+\midrule
+Nodes & 1,651 & 2,267 & 996 & 1,900 & 1,195 & 1,902 & 1,553 & 1,964 \\
+Facts & 2,631 & 2,447 & 1,371 & 1,858 & 2,899 & 2,766 & 2,319 & 1,974 \\
+Links per node & 3.19 & 2.16 & 2.75 & 1.96 & 4.85 & 2.91 & 2.99 & 2.01 \\
+Nodes with only one link & 70.7 & 58.2 & 74.9 & 65.0 & 45.0 & 42.2 & 71.7 & 63.8 \\
+Nodes in only one piece & 85.0 & 87.4 & 89.9 & 88.5 & 75.6 & 82.0 & 85.6 & 87.5 \\
+Facts that join an older node & 85.9 & 43.7 & 81.4 & 41.0 & 88.1 & 57.4 & 84.6 & 42.6 \\
+Links of the two biggest nodes & 41.1 & 2.0 & 40.2 & 2.6 & 37.2 & 3.2 & 40.6 & 2.2 \\
+Biggest connected part & 92.4 & 59.5 & 84.5 & 47.1 & 97.7 & 84.2 & 88.3 & 53.9 \\
+Same, without the two biggest & 26.8 & 56.4 & 5.3 & 44.1 & 48.7 & 80.5 & 23.3 & 50.7 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion Types C and D were a real new test, because the patterns were written down before they were built. \emph{Consistent:} (1) the two speakers are the two biggest nodes in all four types and hold 37\% to 41\% of the links, as with the small model (Table~\ref{tab:n10}); in the medical text it is 2\% to 3\%. (2) The order of the types by connection is again B, D, A, C. It is now the same in all five groups with four types. (3) The chat is more connected than the medical text in all four types. (4) Most names appear in only one piece, 76\% to 90\%.
+
+\emph{Needs care:} the chat does not always fall apart without its two speakers. In type B, 5\% of the nodes stay connected, but in type C 49\%. So how much the chat depends on its speakers comes partly from the builder. Also, the 27B model wrote no fact for 268 of the 681 messages in type B, more than the small model (197). So the few facts of type B come from the type itself, and not from a weak model. It is still one chat, both models are from the same family, and the speaker names before every message are not tested yet (notebook 21).
+
 % ================================================================= 10-12
 \notebook{10, 11 and 12}{Three domains, four types of graph, second model}{see the description}{\done}
 \what These three notebooks repeat the test with a smaller model, Qwen3.5-4B, on a free Kaggle GPU. {\sloppy The three files are \texttt{10\_conversation\_graph\_kaggle}, \texttt{11\_engineering\_graph\_kaggle} and \texttt{12\_medical\_graph\_kaggle} (all \texttt{.ipynb}).\par}
@@ -374,7 +405,7 @@ Facts with a pronoun as a name & 3.6 & 1.9 & 0.7 & 3.7 & 2.3 & 0.1 & 0.9 & 2.2 &
 
 Table~\ref{tab:models} puts the two models side by side.
 \begin{fixedtable}\small
-\caption{The same text and the same graph type, two models. Chat B of the 27B model has 676 of 681 messages.}\label{tab:models}
+\caption{The same text and the same graph type, two models.}\label{tab:models}
 \begin{tabular}{L{2.5cm}rrrrrrrr}
 \toprule
  & \multicolumn{2}{c}{Facts} & \multicolumn{2}{c}{Nodes in only} & \multicolumn{2}{c}{Links of the two} & \multicolumn{2}{c}{Biggest connected} \\
@@ -382,7 +413,9 @@ Table~\ref{tab:models} puts the two models side by side.
 Graph & 27B & 4B & 27B & 4B & 27B & 4B & 27B & 4B \\
 \midrule
 Conversation A & 2,631 & 1,827 & 85.0 & 90.6 & 41.1 & 37.8 & 92.4 & 84.9 \\
-Conversation B & 1,357 & 1,064 & 89.9 & 91.1 & 40.0 & 41.9 & 84.3 & 77.3 \\
+Conversation B & 1,371 & 1,064 & 89.9 & 91.1 & 40.2 & 41.9 & 84.5 & 77.3 \\
+Conversation C & 2,899 & 1,048 & 75.6 & 77.2 & 37.2 & 37.6 & 97.7 & 86.1 \\
+Conversation D & 2,319 & 1,692 & 85.6 & 88.1 & 40.6 & 37.2 & 88.3 & 82.0 \\
 Medical A & 2,447 & 1,857 & 87.4 & 89.7 & 2.0 & 2.4 & 59.5 & 47.9 \\
 Medical B & 1,858 & 1,105 & 88.5 & 90.6 & 2.6 & 2.5 & 47.1 & 24.3 \\
 Medical C & 2,766 & 1,611 & 82.0 & 83.7 & 3.2 & 3.5 & 84.2 & 64.0 \\
@@ -393,34 +426,87 @@ Medical D & 1,974 & 1,488 & 87.5 & 90.0 & 2.2 & 2.0 & 53.9 & 39.7 \\
 
 \discussion The strong centre of the conversation stays with both models and with every type measured. No medical or engineering graph has such a centre. This is the clearest domain difference so far. In all three domains, most names appear only once. The connection of a graph depends strongly on the builder: the small model writes fewer facts, and its graphs are less connected. In all three domains, type B is the least connected and type C the most.
 
-Four cautions are needed. First, every chat message begins with the name of its speaker, so part of the centre may come from this form and not from conversation as a topic. Notebooks 23 and 30 test this. Second, the small model is weaker: it wrote no fact for 197 of the 681 messages in type B and for 200 in type C. Third, it still writes some pronouns, and \emph{they} is the biggest node of Engineering A (59 links). Fourth, the engineering graphs are less connected than the medical ones in every type, but with one text per domain this is only a hint.
+Four cautions are needed. First, every chat message begins with the name of its speaker, so part of the centre may come from this form and not from conversation as a topic. Notebook 21 tests this. Second, the small model is weaker: it wrote no fact for 200 of the 681 messages in type C, and the 27B model for only 34. In type B both models leave out many messages (197 and 268), so this comes from the type. Third, it still writes some pronouns, and \emph{they} is the biggest node of Engineering A (59 links). Fourth, the engineering graphs are less connected than the medical ones in every type, but with one text per domain this is only a hint.
 
-\clearpage
-\section{Notebook in progress}
 
-% ================================================================= 9
-\notebook{9}{Conversation, four types of graph, 27B model}{9\_conversation\_graph.ipynb}{\running}
-\what This notebook does for the conversation what notebook 8 did for the medical text. It builds the other three types of graph from \emph{conv-48} with the same model, instructions and measures. Type A is copied from notebook 7. When all four types are ready, every medical graph has a conversation graph of the same type beside it. Then a difference between the two domains can no longer be explained by the type of graph. Type B has 676 of 681 messages. Types C and D have not started, because the daily limit of the Groq keys was reached.
+% ================================================================= 14
+\notebook{14}{Three domains in one table}{14\_three\_domains\_table.ipynb}{\done{} for 18 of 24 graphs}
+\what This notebook puts all finished graphs in one table. Then it compares pairs of graphs that differ in only one thing: only the domain, only the graph type or only the model. The average difference shows which of the three changes a measure most. Six graphs were missing in this run: Engineering A to D and Conversation C and D, all from the 27B model. The two conversation graphs exist now (notebook 9). The single values are the same as in the tables of notebooks 8 to 12.
 
-\result Table~\ref{tab:n9} is a first look. The numbers of Chat B are not final.
+\result The domain has the biggest effect in four of the six measures, but most of this comes from the chat.
 \begin{fixedtable}\small
-\caption{Notebook 9: first look (Chat B has 676 of 681 messages).}\label{tab:n9}
-\begin{tabular}{lrrrr}
+\caption{Average difference between two graphs, in percentage points. The last two columns split the domain column and were added after the run.}\label{tab:onechange}
+\begin{tabular}{L{4.9cm}rrrrr}
 \toprule
-Measure & Chat A & Chat B & Medical A & Medical B \\
+ & \multicolumn{3}{c}{Only this changes} & \multicolumn{2}{c}{Domain, split} \\
+Measure & Domain & Type & Model & Chat and & Medical and \\
+ & & & & article & engineering \\
 \midrule
-Nodes & 1,651 & 991 & 2,267 & 1,900 \\
-Facts & 2,631 & 1,357 & 2,447 & 1,858 \\
-Nodes seen in only one piece & 85.0\% & 89.9\% & 87.4\% & 88.5\% \\
-Links held by the two biggest nodes & 41.1\% & 40.0\% & 2.0\% & 2.6\% \\
-Biggest connected part & 92.4\% & 84.3\% & 59.5\% & 47.1\% \\
-The same, without the two biggest nodes & 26.8\% & 5.4\% & 56.4\% & 44.1\% \\
+Nodes in only one piece & 2.1 & 4.1 & 2.6 & 2.6 & 1.0 \\
+Nodes with only one link & 7.6 & 9.4 & 10.8 & 8.6 & 5.3 \\
+Facts that join an older node & 33.2 & 7.1 & 4.0 & 43.5 & 7.5 \\
+Links of the two biggest nodes & 26.2 & 1.1 & 1.0 & 36.5 & 0.3 \\
+Biggest connected part & 36.5 & 16.0 & 13.9 & 44.5 & 16.5 \\
+Same, without the two biggest & 22.4 & 17.5 & 18.4 & 24.8 & 16.2 \\
+\midrule
+Number of pairs & 14 & 25 & 6 & 10 & 4 \\
 \bottomrule
 \end{tabular}
 \end{fixedtable}
 
-\discussion Type B writes only about half as many facts as type A. Still, the two speakers hold almost the same share of the links (40.0\% and 41.1\%). So the strong centre of the conversation does not depend on the type of graph in these two cases. This is the kind of property the study is looking for. The small model shows the same in all four types (Table~\ref{tab:n10}). Types C and D of the 27B model must still confirm it.
+\discussion The chat is very different from both articles. The two articles are much closer to each other: their average differences are about as large as those made by the builder. So the domain effect seen so far may be an effect of chat against article, and not of the topic. Stage 5 must separate the two (Section~\ref{sec:topicform}). The order of the graph types by connection (B, D, A, C) is the same in all three domains with the small model. After notebook 9 was finished, the comparison was calculated again with 20 graphs, and the picture stays the same. For the biggest connected part, the average differences are 35.0 (domain), 14.5 (type) and 12.7 (model), with 41.1 for chat against article and 16.5 for medical against engineering. Engineering is less connected than medical in all four types, but this rests on one text per domain and one model.
 
+% ================================================================= 15
+\notebook{15}{One thing with several names}{15\_several\_names.ipynb}{\done{} for 18 of 24 graphs}
+\what A graph can write one thing with several names, for example \emph{T2D} and \emph{type 2 diabetes}. Then a centre could be hidden. This notebook joins such names with three careful rules: no articles and signs, singular equals plural, and short form equals long form when the text explains it. Then it measures every graph again. It also finds the word that is in the names of the most facts.
+
+\result Joining names changes little, but the articles do have a hidden main word.
+\begin{fixedtable}\small
+\caption{Lowest and highest value over the graphs of each domain.}
+\begin{tabular}{L{6.3cm}rrr}
+\toprule
+Measure & Conversation & Medical & Engineering \\
+\midrule
+Nodes that disappear by joining (\%) & 3.8 to 5.0 & 1.8 to 3.1 & 2.1 to 3.7 \\
+Nodes in only one piece, after (\%) & 75.9 to 89.4 & 81.5 to 89.6 & 85.6 to 89.9 \\
+Links of the two biggest, after (\%) & 37.2 to 41.9 & 2.0 to 3.5 & 1.9 to 4.3 \\
+Biggest part, after (\%) & 82.2 to 93.1 & 29.9 to 86.3 & 10.1 to 51.1 \\
+\midrule
+Most common word in the names & jolene & diabetes & blade \\
+Facts with this word (\%) & 43.6 to 54.5 & 13.8 to 18.5 & 21.3 to 29.2 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion The main patterns are not caused by double names. Nodes in only one piece fall by at most 2.4 points, and the order of the types stays the same. The biggest part grows by up to 8.7 points (Engineering A). The new finding is the form of the centre. In the chat, the centre is one node. In the articles, the topic is spread over many names: in Engineering A, 240 different names contain \emph{blade}. So ``the articles have no centre'' is too strong. They have no central \emph{node}. The joining rules are careful and miss some pairs, and words inside names were matched only by their writing.
+
+% ================================================================= 16
+\notebook{16}{The graph against the text}{16\_graph\_against\_text.ipynb}{\done{} for 18 of 24 graphs}
+\what Most names appear in only one piece. Is this the nature of the text, or a fault of the builder? This notebook first counts single words: how many appear in only one piece of the text, and of the graph. Then it takes every name that is in only one piece and gives a reason. The name never comes back in the text, it comes back under another name, the graph missed it, or the name is not in the text in this writing.
+
+\result About half of the single words appear in only one piece, in the text and in the graph. For full names it is far more.
+\begin{fixedtable}\small
+\caption{Lowest and highest value over the graphs of each domain, in percent.}
+\begin{tabular}{L{6.3cm}rrr}
+\toprule
+Measure & Conversation & Medical & Engineering \\
+\midrule
+Words of the text in one piece & 47.6 & 51.1 & 48.9 \\
+Words of the names in one piece & 52.1 to 63.7 & 51.3 to 56.6 & 52.2 to 53.2 \\
+Full names in one piece & 77.2 to 91.1 & 82.0 to 90.6 & 86.1 to 90.7 \\
+\midrule
+\multicolumn{4}{l}{\emph{Reason, for the names in one piece}}\\
+Never comes back in the text & 36.9 to 55.2 & 66.5 to 77.0 & 71.9 to 78.0 \\
+Comes back under another name & 9.0 to 12.9 & 9.3 to 13.3 & 10.9 to 12.9 \\
+Comes back, but the graph missed it & 5.1 to 17.8 & 1.8 to 6.8 & 3.3 to 7.3 \\
+Not in the text in this writing & 18.0 to 45.5 & 6.9 to 19.2 & 7.0 to 8.4 \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\discussion Two things work together. Rare words are normal in language, and this share is close to one half in all three texts. The step from one half to about 77\% to 91\% comes from names of several words, because a long name is seldom repeated exactly. The length of a name is partly the choice of the builder. So ``never comes back'' does not mean that the text alone is the reason. The graph loses a returning name (another name or missed) in 13\% to 20\% of the cases in the articles and 16\% to 27\% in the chat. In the chat, many names are not in the text in this writing. A likely reason is that the model must write \emph{Jolene's pendant} where the message says \emph{my pendant}, but this was not tested.
+
+\clearpage
 \section{Extra tests without a notebook number}
 
 These four tests also belong to the record. Their results are used in the discussion of the numbered notebooks.
@@ -503,9 +589,107 @@ Short names whose words do not return in the next 200 messages & 64\% & 64\% & 6
 \discussion After linking the names, the three setups come closer together. So much of the first difference came from naming. The last row hardly changes, which suggests that it comes from the conversation itself. The method uses simple word matching and can link too much.
 
 \clearpage
+\section{The new middle of the study: topic and form}\label{sec:topicform}
+
+\subsection{Why the plan changed}
+Until now, ``domain'' mixed two things. The \emph{topic} is what a text is about, for example medicine. The \emph{form} is how it is written, for example as a chat or as an article. Our only chat is about everyday life, and both articles are technical. Notebook 14 showed that the chat differs strongly from both articles, while the two articles are close to each other. So we cannot tell whether the topic or the form makes the difference.
+
+The solution is to collect every topic in both forms. Two texts in one row of Table~\ref{tab:cells} have the same topic, so a difference comes from the form. Two texts in one column have the same form, so a difference comes from the topic.
+
+\begin{fixedtable}\small
+\caption{The six groups of texts. The sources are candidates and are not final.}\label{tab:cells}
+\begin{tabular}{L{2.3cm}L{5.7cm}L{5.7cm}}
+\toprule
+Topic & Form: conversation & Form: article \\
+\midrule
+Medical & Doctor and a played patient, PriMock57~[6] (57 practice visits, CC BY 4.0) & Open medical articles on the same health problems \\
+Technical & Research meetings, ICSI corpus~[7] (75 meetings, CC BY 4.0) & Open articles on the same subject, speech and language technology \\
+Everyday life & LoCoMo chats~[1] (10 chats, not for commercial use) & Blog posts or guides on the same hobbies and events \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\subsection{What earlier work has done}
+The search of 2 January 2027 covered the web, OpenAlex and Lacuna. It found no study that crosses topic and form for graphs written by a language model. A search cannot prove that none exists. The idea itself is not new, and the paper must say so.
+
+\begin{fixedtable}\small
+\caption{The closest earlier work, and what is left for this study.}
+\begin{tabular}{L{3.3cm}L{6.6cm}L{4.0cm}}
+\toprule
+Work & What it did & What is missing \\
+\midrule
+van der Wees et al.\ 2015~[8] & Crossed 2 forms with 5 topics for machine translation. The form changed the quality score by 3.9 points, the topic by 0.6 on average & No graphs \\
+Stevanak et al.\ 2010~[9] & Told novels from news by the shape of word networks, about 7 of 10 right & Topic not controlled; words, not facts \\
+Lahiri 2014~[10] & Word networks of blogs, news, papers and books differ clearly in their measures & Topic not reported as controlled; words, not facts \\
+Chen et al.\ 2026~[5] & Language models find the relations of the main person better than others & Does not separate topic and form \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+So the claim of this study can be: \emph{the known question ``topic or form?'' is asked for the first time, as far as we found, for knowledge graphs written by language models, together with the question of the builder.} The result of van der Wees and others also gives a clear expectation: the form may matter more than the topic.
+
+\subsection{The order of the work}
+This is an analysis paper, so no result can end it. ``The topic matters'', ``only the form matters'' and ``only the builder matters'' are all answers to the question. But the measuring must be fair before many graphs are built. So three cheap checks come first.
+
+\begin{fixedtable}\small
+\caption{The order of the next notebooks.}
+\begin{tabular}{rL{4.2cm}L{8.6cm}}
+\toprule
+No. & Notebook & Why at this place \\
+\midrule
+17 & Kinds of relations & Already written. It may show a topic effect that the shape of the graph does not show \\
+21 & Speaker names & Checks the strongest pattern. Every chat message starts with a name, and this may create the centre. Test 1: the same chat without the names. Test 2: the medical article with a name before every sentence \\
+22 & Size check & Cuts the finished graphs to their first 1,300 words. Do the patterns stay in short texts? No model is needed \\
+23 & Known truth, small test & Texts are written from graphs that we already know. Then we can see what a builder adds, loses or changes \\
+24 & Collect the texts & Only now, when the form and the length of the texts are known to be right \\
+25 & Pilot & 30 texts, types A and C, two models from different families \\
+26 & Checkpoint & See below \\
+27, 28 & Full run & The other texts with the same two models \\
+29 & Two unseen models & Two more model families, used only for the main test in notebook 37 \\
+30 & Known truth, full test & The same as notebook 23, with all models and more texts \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+\textbf{The checkpoint, notebook 26,} does not decide \emph{whether} the work goes on, but \emph{how}. It asks: Is the measuring fair? Are there enough texts per group? Which finding should lead the paper? The main claim and the measures are then written down before the full run and are not changed afterwards.
+
+\textbf{The main test, notebook 37.} A simple rule learns topic and form from the graphs of two models. It is then tested on the two models that it has never seen. Each measure falls into one of three groups: it shows the topic, the form, or mostly the builder. Readers get a table of the measures they can trust.
+
+\textbf{Why it matters, notebook 47,} now belongs to the core of the paper. It asks whether another builder would change a real conclusion that someone draws from a graph. Notebook 43 is new and optional: if the effect of the builder turns out to be simple, we try to correct it.
+
+\subsection{Size of the study}
+\textbf{Length of a text: 1,300 words.} All texts must have the same length, because size changes most measures. Doctor visits are short: the 57 practice visits in PriMock57 (real doctors, with colleagues playing the patients) have about 1,500 words on average, and only 34 have 1,300 words or more. With the old length of 13,573 words there would be no medical conversation at all.
+
+\begin{fixedtable}\small
+\caption{Pilot and full run. The time assumes that every model is as fast on Kaggle as the 4B model was, with about 75 pieces per text. All times are estimates.}
+\begin{tabular}{L{5.2cm}rr}
+\toprule
+ & Pilot & Full study, with the pilot \\
+\midrule
+Texts & 6 groups $\times$ 5 = 30 & 6 groups $\times$ 15 = 90 \\
+Graph types & A and C & A and C \\
+Models & 2 & 4 (2 to learn, 2 unseen) \\
+Graphs & 120 & 720 \\
+Time on Kaggle, one model & about 6 hours & about 19 hours \\
+Time on Kaggle, all models & about 12 hours & about 75 hours \\
+\bottomrule
+\end{tabular}
+\end{fixedtable}
+
+The pilot texts are left out of the final test, so 10 new texts per group remain for it. Notebook 26 can change this number. Types A (plain triplet) and C (LightRAG style) are very different builders: C gives the most connected graphs. All four types stay in the three long pilot texts.
+
+\subsection{Risks that are still open}
+\begin{itemize}
+\item \textbf{Everyday conversations.} LoCoMo has only 10 chats, and 15 are needed. Its chats were written by language models and corrected by people, while the other two collections are speech. Notebook 24 must look for another source, or every group becomes smaller.
+\item \textbf{Number of speakers.} A visit has two speakers, an ICSI meeting about six. This mixes the form with the size of the group. Technical talks between two people would be better.
+\item \textbf{Hidden groups.} The same people speak in several ICSI meetings, so these texts are not fully independent. Texts with the same speakers must be counted as one group.
+\item \textbf{Same topic in both forms.} The articles must match the conversations closely, or the topic changes together with the form.
+\item \textbf{Models.} Both models used until now are from the Qwen family. The other families are not chosen yet.
+\end{itemize}
+
 \section{Notebooks not done yet}
 
-None of these has a result. The list may change after notebook 14.
+None of these has a result. Numbers 3 and 31 are dropped. \emph{Written} means that the notebook is ready but has not been run.
 
 {\small
 \begin{longtable}{rL{5.5cm}L{6.9cm}l}
@@ -521,67 +705,70 @@ No. & Notebook & What it will answer & Status \\
 \bottomrule
 \endfoot
 \multicolumn{4}{l}{\textbf{Stage 2. Pilot, last part}}\\
-13 & Engineering text, 27B model & Does the third domain look like the chat, like the medical text, or different? & \todo \\
-14 & First table of three domains & Do the patterns hold? \textbf{Decision point.} & \todo \\
+13 & Engineering text, 27B model & Does the third domain look like the chat, like the medical text, or different? & Written \\
 \midrule
 \multicolumn{4}{l}{\textbf{Stage 3. Look inside the facts}}\\
-15 & One thing with several names & Is a centre hidden, as with \emph{T2D} and \emph{type 2 diabetes}? & \todo \\
-16 & The graph against the text & Does a word come back in the text but not in the graph? & \todo \\
-17 & Kinds of relations & Which relations does each domain use: causes, part of, feels, owns? & \todo \\
-18 & Sheets for marking & 100 medical and 100 engineering facts to read by hand & \todo \\
+17 & Kinds of relations & Which relations does each domain use: causes, part of, feels, owns? & Written \\
+18 & Sheets for marking & 100 medical and 100 engineering facts to read by hand & Written \\
 19 & Results of the marking & Do medical and engineering facts keep their meaning better than chat facts? & \todo \\
-20 & Count of confusing cases & How often can ``it'' mean two things in these texts? & \todo \\
-21 & Confusion test for two domains & Only if notebook 20 finds enough cases & \todo \\
+20 & Count of confusing cases & How often can ``it'' mean two things in these texts? & Written \\
 \midrule
-\multicolumn{4}{l}{\textbf{Stage 4. More texts}}\\
-22 & Four more texts per domain & Five texts per domain in total & \todo \\
-23 & Text for the style control & A conversation about a medical topic & \todo \\
-24 & New conversations, 27B model & Is the centre there in every chat? & \todo \\
-25 & New medical texts, 27B model & Is the result true for medicine, or only for diabetes? & \todo \\
-26 & New engineering texts, 27B model & The same question for engineering & \todo \\
-27 & New conversations, second model & The same with the second model & \todo \\
-28 & New medical texts, second model & The same with the second model & \todo \\
-29 & New engineering texts, second model & The same with the second model & \todo \\
-30 & Style control, both models & Does a difference come from the domain or from the style of writing? & \todo \\
+\multicolumn{4}{l}{\textbf{Stage 4. Checks before building (new)}}\\
+21 & Speaker names & Does the centre of the chat come from the name before every message? & \todo \\
+22 & Size check & Do the patterns stay when a text has only 1,300 words? & \todo \\
+23 & Known truth, small test & What does a builder add, lose or change? & \todo \\
 \midrule
-\multicolumn{4}{l}{\textbf{Stage 5. More builders}}\\
-31 & Third model on all texts & Do the patterns stay with a model from another family? & \todo \\
+\multicolumn{4}{l}{\textbf{Stage 5. Topic and form (new)}}\\
+24 & Collect the texts & 90 texts: 3 topics, 2 forms, 15 of each & \todo \\
+25 & Pilot & 30 texts, types A and C, two models & \todo \\
+26 & \textbf{Checkpoint} & Is the measuring fair, and how do we go on? & \todo \\
+27 & Full run, first model & The other 60 texts & \todo \\
+28 & Full run, second model & The other 60 texts & \todo \\
+29 & Two unseen models & The new builders for the main test in notebook 37 & \todo \\
+30 & Known truth, full test & How much does each builder change? & \todo \\
+\midrule
+\multicolumn{4}{l}{\textbf{Stage 6. More about the builder}}\\
 32 & A real tool (LightRAG) & Do the patterns stay outside our own setup? & \todo \\
-33 & The same build twice & How much changes by chance? & \todo \\
+33 & The same build twice & How much changes by chance? Done on a part of the pilot texts & \todo \\
 \midrule
-\multicolumn{4}{l}{\textbf{Stage 6. The answer}}\\
+\multicolumn{4}{l}{\textbf{Stage 7. The answer}}\\
 34 & All measures in one file & Basis for notebooks 35 to 40 & \todo \\
 35 & Part 1 of the question & What stays the same in every domain? & \todo \\
-36 & Part 2 of the question & What is special to each domain? & \todo \\
-37 & Part 3 of the question & How much of each difference comes from the builder? & \todo \\
+36 & Part 2 of the question & What belongs to the topic, and what belongs to the form? & \todo \\
+37 & Part 3 of the question & What comes from the builder? \textbf{Main test:} can topic and form be recognised when the builder is new? & \todo \\
 38 & How the graphs grow & First node, biggest node, important nodes & \todo \\
 39 & Random graphs of the same size & Is a pattern more than chance? & \todo \\
 40 & Comparison with protagonist bias~[5] & What does our study add to the closest paper? & \todo \\
+47 & Why it matters & Does another builder change a real conclusion? Can a fact be found less easily? & \todo \\
 \midrule
-\multicolumn{4}{l}{\textbf{Stage 7. Figures and tables}}\\
+\multicolumn{4}{l}{\textbf{Stage 8. Figures and tables}}\\
 41 & All figures of the paper & & \todo \\
 42 & All tables of the paper & & \todo \\
 \midrule
-\multicolumn{4}{l}{\textbf{Stage 8. Strength checks (new in this list)}}\\
-43 & Joined names & Do the results stay after names for the same thing are joined? & \todo \\
+\multicolumn{4}{l}{\textbf{Stage 9. Strength checks}}\\
+43 & A correction (optional) & Can the effect of the builder be made smaller? & \todo \\
 44 & Equal pieces & Do they stay when every piece has the same number of words? & \todo \\
 45 & Mixed order & Do they stay when the sentences are put in a random order? & \todo \\
 46 & Amount of text & Do the measures change with 25\%, 50\% and 100\% of a text? & \todo \\
-47 & Why it matters & Can a fact be found less easily in one domain than in another? & \todo \\
 48 & Second human reader & Do two people mark the same facts in the same way? & \todo \\
 49 & A fourth, unseen domain & Can the findings predict the graph of a new domain, such as law? & \todo \\
 50 & Final check and code & Can every number in the paper be made again? & \todo \\
 \end{longtable}}
 
 \section*{Notes}
-The results of notebooks 1, 2, 4, 5, 6 and 8 to 12 were taken from the saved outputs of the notebooks and from the saved result files. The final numbers of notebook 7 and the extra tests come from the project notes. Numbers in the discussion of notebook 2 and the counts of facts with a pronoun in notebook 1 come from the same saved files and notes. The tables of notebooks 10 to 12 were counted a second time from the saved facts, with the same result. All results are from one run unless the text says something else.
+The results of notebooks 1, 2, 4, 5, 6 and 8 to 12 were taken from the saved outputs of the notebooks and from the saved result files. The final numbers of notebook 7 and the extra tests come from the project notes. Numbers in the discussion of notebook 2 and the counts of facts with a pronoun in notebook 1 come from the same saved files and notes. The tables of notebooks 10 to 12 were counted a second time from the saved facts, with the same result. The results of notebooks 14 to 16 come from their saved result files; the averages of notebook 14 were calculated a second time, with the same result. All results are from one run unless the text says something else.
 
-\begin{thebibliography}{9}
+\begin{thebibliography}{99}
 \bibitem{locomo} A. Maharana, D.-H. Lee, S. Tulyakov, M. Bansal, F. Barbieri, Y. Fang. Evaluating very long-term conversational memory of LLM agents. \emph{ACL}, 13851--13870, 2024.
 \bibitem{lu} X. Lu, Q. Xie, X. Pan, et al. Type 2 diabetes mellitus in adults: pathogenesis, prevention and therapy. \emph{Signal Transduction and Targeted Therapy} 9, 262, 2024. \href{https://doi.org/10.1038/s41392-024-01951-9}{doi:10.1038/s41392-024-01951-9}. Licence CC BY 4.0.
 \bibitem{mish} L. Mishnaevsky Jr. Root causes and mechanisms of failure of wind turbine blades: Overview. \emph{Materials} 15(9), 2959, 2022. \href{https://doi.org/10.3390/ma15092959}{doi:10.3390/ma15092959}. Licence CC BY 4.0.
 \bibitem{ding} S. Ding, C. Yang, S. Zhang. Acoustic-signal-based damage detection of wind turbine blades: A review. \emph{Sensors} 23(11), 4987, 2023. \href{https://doi.org/10.3390/s23114987}{doi:10.3390/s23114987}. Licence CC BY 4.0. Only the beginning is used.
 \bibitem{chen} Y. Chen, T. Jiang, E. Chen, B. Tor, X. Lin, R. Tang. LLM extractor errors are not random: Protagonist bias in knowledge graph extraction. Preprint, 2026. \href{https://arxiv.org/abs/2612.47326}{arXiv:2612.47326}.
+\bibitem{primock} A. Papadopoulos Korfiatis, F. Moramarco, R. Sarac, A. Savkov. PriMock57: A dataset of primary care mock consultations. \emph{ACL (Short Papers)}, 588--598, 2022. \href{https://doi.org/10.18653/v1/2022.acl-short.65}{doi:10.18653/v1/2022.acl-short.65}. Data: CC BY 4.0. The word counts in this document were counted from the transcripts.
+\bibitem{icsi} A. Janin, J. Edwards, D. Ellis, et al. ICSI Meeting Transcripts, LDC2004T04. Linguistic Data Consortium, 2004. Open copy (CC BY 4.0): \url{https://groups.inf.ed.ac.uk/ami/icsi/}.
+\bibitem{wees} M. van der Wees, A. Bisazza, W. Weerkamp, C. Monz. What's in a domain? Analyzing genre and topic differences in statistical machine translation. \emph{ACL-IJCNLP (Short Papers)}, 560--566, 2015. \href{https://doi.org/10.3115/v1/P15-2092}{doi:10.3115/v1/P15-2092}.
+\bibitem{stevanak} J. T. Stevanak, D. M. Larue, L. D. Carr. Distinguishing fact from fiction: Pattern recognition in texts using complex networks. Preprint, 2010. \href{https://arxiv.org/abs/1007.3254}{arXiv:1007.3254}.
+\bibitem{lahiri} S. Lahiri. Complexity of word collocation networks: A preliminary structural analysis. \emph{Student Research Workshop at EACL}, 96--105, 2014. \href{https://doi.org/10.3115/v1/E14-3011}{doi:10.3115/v1/E14-3011}.
 \end{thebibliography}
 
 \end{document}
